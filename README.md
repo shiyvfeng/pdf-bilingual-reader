@@ -1,0 +1,109 @@
+# PDF 双语对照阅读器
+
+打开一个在线 PDF 链接（首要场景：arXiv 论文），直接在浏览器内得到**左原文 / 右译文**的双语对照阅读视图——免去"下载到本地 → 上传到另一个工具"这一步。
+
+- Chrome 扩展（Manifest V3），自带 viewer 页面
+- 左 = pdf.js 渲染的原文，右 = LLM 翻译的可重排译文，按页对齐
+- **自带 API key**（BYO key）：翻译请求从你的浏览器直连你填的接口，不经过任何第三方服务器
+- 支持 OpenAI 兼容 / Anthropic / Gemini
+
+> 状态：MVP。能回答的核心问题是"点开 arXiv 链接 → 不离开浏览器 → 左右对照读完一篇"这个体验顺不顺、译文能不能接受。
+
+---
+
+## 安装（加载未打包扩展）
+
+1. 打开 `chrome://extensions`
+2. 右上角打开 **开发者模式 / Developer mode**
+3. 点 **加载已解压的扩展程序 / Load unpacked**，选择本项目根目录（含 `manifest.json` 的目录）
+4. 扩展出现后，建议把它固定到工具栏
+
+> 如果你修改了源码：回到 `chrome://extensions` 点该扩展的"刷新"按钮即可重载。
+> `lib/` 里的 pdf.js 已随仓库提供；若需重新生成，见下方"开发"。
+
+## 配置 API key
+
+点工具栏图标 → **设置**（或 `chrome://extensions` 里该扩展的"扩展程序选项"）：
+
+- **翻译服务商**：OpenAI 兼容 / Anthropic / Gemini
+- **API Key**：你自己的 key（仅存在本机 `chrome.storage.local`）
+- **接口地址 / 模型**：留空用默认；可指向代理或自托管端点
+- **目标语言**：默认 `中文`；**源语言**默认 `auto`
+- 可点 **测试连接** 验证 key 是否可用
+
+默认模型（可改）：OpenAI `gpt-4o-mini`、Anthropic `claude-haiku-4-5-20251001`、Gemini `gemini-2.0-flash`。
+
+## 使用
+
+- **直接点 arXiv PDF 链接**：扩展会把 `arxiv.org/pdf/...` 自动接管到对照阅读页。
+- **任意 PDF**：点工具栏图标 → 粘贴 PDF 链接 → "打开"；或在 PDF 标签页里点 "把当前标签页的 PDF 打开为对照阅读"。
+- 阅读页：开启"滚动时自动翻译"后，滚到哪翻到哪（只翻看得到的页，省钱）；也可对单页点"翻译 / 重译"。译文按页缓存，重开同一篇不重复花钱。
+
+---
+
+## 工作原理（简）
+
+```
+arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html?file=<原始URL>
+                                                              │
+   background.js 注册动态重定向规则                            ▼
+                                              viewer.js: fetch PDF → pdf.js
+                                                ├─ 左：逐页渲染 canvas（懒加载）
+                                                └─ 右：getTextContent 抽文本
+                                                       → translate.js 直连 LLM
+                                                       → markdown.js 渲染 → 缓存
+```
+
+**为什么是"拦截 + 自有 viewer"而不是原位翻译**：Chrome 用 PDFium 在独立进程把 PDF 画成位图，那个标签页里没有可注入的 DOM，扩展无法在原页叠加译文。拦截链接、打开自己的 viewer 是唯一可行入口（这是浏览器硬约束）。
+
+**为什么左右对照能极大简化**：一旦只做对照阅读，就只需要**阅读顺序**，不需要每个文字碎片的精确坐标——绕开了坐标/碎片重建的工程地狱。
+
+### 文件结构
+
+| 文件 | 作用 |
+|---|---|
+| `manifest.json` | MV3 清单：权限、重定向、viewer/options/popup 入口 |
+| `background.js` | service worker：注册 arXiv→viewer 的动态重定向规则 |
+| `viewer.html/.css/.js` | 对照阅读页：pdf.js 渲染 + 抽文本 + 翻译 + 懒加载 + 缓存 |
+| `translate.js` | 三家 provider 的直连实现（OpenAI / Anthropic / Gemini） |
+| `markdown.js` | 极简 Markdown→HTML（数学公式暂以原文保留） |
+| `config.js` | 设置默认值 + storage 读写 |
+| `options.html/.css/.js` | 设置页（key / 模型 / 语言 / 测试连接 / 清缓存） |
+| `popup.html/.css/.js` | 工具栏弹窗（打开当前/任意 PDF） |
+| `lib/` | 随仓库提供的 pdf.js 构建产物 + cmaps + 标准字体 |
+| `scripts/generate-icons.mjs` | 无依赖生成图标 PNG |
+
+---
+
+## 已知限制（MVP）
+
+- **数学公式不渲染**：LaTeX 以原文文本形式保留（如 `$E=mc^2$`），尚未接 KaTeX。这是"公式能不能接受"这个核心问题的最大改进点。
+- **多栏阅读顺序**：靠 pdf.js 抽取顺序 + prompt 让模型重排，复杂双栏版面可能仍有错序。
+- **扫描件 / 纯图表页**：当前只走文本抽取，扫描页无文本会提示"无可提取文本"（视觉/VLM 路线尚未做）。
+- **拦截范围**：目前只自动接管 arXiv 的 `/pdf/` 链接；其它站点 PDF 可用弹窗手动打开。
+- **登录墙后的期刊 PDF** 不在范围内。
+
+## 路线图（对应 handoff 的"🔓 留白"）
+
+- [ ] KaTeX 渲染数学公式（§A 保真度的关键一环）
+- [ ] 视觉 / VLM 路线作为扫描件与排版无解时的 fallback（§A 混合）
+- [ ] 多栏版面检测与阅读顺序修复（§A / §D）
+- [ ] 流式"边翻边显示"（§E）
+- [ ] 可选自托管后端（BabelDOC / pdf2zh）作为高保真后端（§B）
+- [ ] 自定义 endpoint 的 host 权限走 optional_host_permissions
+
+## 隐私
+
+不内置任何 key；所有翻译请求由你的浏览器**直连你配置的接口**，使用你自己的 key。设置与译文缓存只存在本机 `chrome.storage.local`。
+
+## 开发
+
+```bash
+npm install            # 安装 pdfjs-dist（仅用于取构建产物）
+npm run icons          # 重新生成 icons/*.png
+# 重新取 pdf.js 构建产物到 lib/（升级 pdfjs-dist 后）：
+cp node_modules/pdfjs-dist/build/pdf.min.mjs        lib/pdf.mjs
+cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs lib/pdf.worker.mjs
+cp -R node_modules/pdfjs-dist/standard_fonts/.      lib/standard_fonts/
+cp -R node_modules/pdfjs-dist/cmaps/.               lib/cmaps/
+```

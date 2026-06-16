@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>设置 · PDF 双语对照阅读器</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>PDF 双语对照阅读器 · 设置</h1>
+      <p class="hint">
+        所有翻译请求都<strong>直接从你的浏览器</strong>发往你填写的接口，使用<strong>你自己的 API
+        key</strong>。本扩展不内置任何 key、不经过任何第三方服务器。
+      </p>
+      <form id="form">
+        <label>
+          翻译服务商
+          <select id="provider">
+            <option value="openai">OpenAI 兼容（OpenAI / 代理 / 本地）</option>
+            <option value="anthropic">Anthropic（Claude）</option>
+            <option value="gemini">Google Gemini</option>
+          </select>
+        </label>
+
+        <label>
+          API Key
+          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-..." />
+        </label>
+
+        <label>
+          接口地址 Base URL <span class="muted" id="baseUrlHint"></span>
+          <input id="baseUrl" type="text" placeholder="留空使用默认" />
+        </label>
+
+        <label>
+          模型 <span class="muted" id="modelHint"></span>
+          <input id="model" type="text" placeholder="留空使用默认" />
+        </label>
+
+        <div class="row">
+          <label>目标语言<input id="targetLang" type="text" placeholder="中文" /></label>
+          <label>源语言<input id="sourceLang" type="text" placeholder="auto" /></label>
+          <label>并发数<input id="concurrency" type="number" min="1" max="8" step="1" /></label>
+        </div>
+
+        <label class="check">
+          <input id="autoTranslate" type="checkbox" /> 打开 PDF 后，滚动到的页面自动翻译
+        </label>
+
+        <div class="actions">
+          <button type="submit" id="save">保存</button>
+          <button type="button" id="test">测试连接</button>
+          <button type="button" id="clear" class="ghost">清除翻译缓存</button>
+          <span id="status" class="status"></span>
+        </div>
+      </form>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

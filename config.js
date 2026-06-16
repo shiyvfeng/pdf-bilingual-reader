@@ -1,0 +1,47 @@
+// Shared settings + storage helpers. Used by the viewer, options page, popup,
+// and the translation module. Settings live in chrome.storage.local under the
+// single key "settings". No API key is ever bundled — the user brings their own.
+
+export const DEFAULTS = {
+  provider: "openai", // "openai" | "anthropic" | "gemini"
+  apiKey: "",
+  baseUrl: "", // optional override; falls back to per-provider default
+  model: "", // optional override; falls back to per-provider default
+  targetLang: "中文",
+  sourceLang: "auto",
+  autoTranslate: true, // translate pages as they scroll into view
+  concurrency: 2, // max simultaneous translation requests
+};
+
+export const PROVIDER_DEFAULTS = {
+  openai: {
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
+  anthropic: {
+    baseUrl: "https://api.anthropic.com/v1",
+    model: "claude-haiku-4-5-20251001",
+  },
+  gemini: {
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-2.0-flash",
+  },
+};
+
+export async function getSettings() {
+  const stored = await chrome.storage.local.get("settings");
+  return { ...DEFAULTS, ...(stored.settings || {}) };
+}
+
+export async function saveSettings(settings) {
+  await chrome.storage.local.set({ settings });
+}
+
+export function resolveBaseUrl(s) {
+  const base = s.baseUrl || PROVIDER_DEFAULTS[s.provider]?.baseUrl || "";
+  return base.replace(/\/+$/, "");
+}
+
+export function resolveModel(s) {
+  return s.model || PROVIDER_DEFAULTS[s.provider]?.model || "";
+}

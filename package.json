@@ -1,0 +1,13 @@
+{
+  "name": "pdf-bilingual-reader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "浏览器内 PDF 双语对照阅读器 (Chrome MV3, BYO LLM key)",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^4.10.38"
+  }
+}

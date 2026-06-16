@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF 双语对照阅读器</title>
+    <link rel="stylesheet" href="viewer.css" />
+  </head>
+  <body>
+    <header id="toolbar">
+      <div class="tb-left">
+        <span id="doc-title">PDF 双语对照</span>
+        <span id="doc-meta" class="muted"></span>
+      </div>
+      <div class="tb-right">
+        <span id="status" class="muted"></span>
+        <label class="toggle">
+          <input type="checkbox" id="auto-toggle" /> 滚动时自动翻译
+        </label>
+        <button id="btn-export">导出译文</button>
+        <button id="btn-settings">设置</button>
+      </div>
+    </header>
+    <div id="banner" class="banner hidden"></div>
+    <main id="pages"></main>
+    <script type="module" src="viewer.js"></script>
+  </body>
+</html>
