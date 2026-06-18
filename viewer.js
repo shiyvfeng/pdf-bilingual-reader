@@ -115,8 +115,19 @@ async function extractPageText(page) {
     if (item.hasEOL) out += "\n";
     else if (item.str && !item.str.endsWith(" ")) out += " ";
   }
+  // Strip page furniture before it reaches the per-page translator, where it
+  // otherwise gets woven into the prose (e.g. a footer page number ending up
+  // mid-sentence). We only drop the arXiv/DOI stamp and lines that are exactly
+  // THIS page's number, so body text is never touched.
+  const pageNo = String(page.pageNumber || "");
   return out
     .replace(/[ \t]+\n/g, "\n")
+    .replace(/arXiv:\S+(?:\s+\[[^\]]+\])?(?:\s+\d{1,2}\s+\w+\s+\d{4})?/g, "")
+    .split("\n")
+    .filter((ln) => ln.trim() !== pageNo)
+    .join("\n")
+    // Footer page number that landed at the very end without its own line break.
+    .replace(new RegExp(`[\\s,，、]+${pageNo}\\s*$`), "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
