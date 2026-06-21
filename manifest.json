@@ -5,6 +5,7 @@
   "description": "打开 arXiv / 在线 PDF 链接，直接在浏览器内左右对照阅读原文与 LLM 译文。自带 API key，不经过任何第三方服务器。",
   "permissions": [
     "declarativeNetRequest",
+    "scripting",
     "storage",
     "unlimitedStorage",
     "activeTab"
@@ -16,10 +17,18 @@
     "https://api.anthropic.com/*",
     "https://generativelanguage.googleapis.com/*"
   ],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": ["*://arxiv.org/pdf/*", "*://*.arxiv.org/pdf/*"],
+      "js": ["ball-ui.js", "pdfball.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "action": {
     "default_title": "PDF 双语对照阅读器",
     "default_popup": "popup.html",

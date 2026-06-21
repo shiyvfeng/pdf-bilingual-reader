@@ -54,6 +54,44 @@ function hideBanner() {
   bannerEl.className = "banner hidden";
 }
 
+// We can fetch a cross-origin PDF only with host access to its origin. arXiv and
+// the provider API hosts ship as manifest permissions; any other origin (a manual
+// open, or a direct nav to viewer.html) needs a one-time runtime grant. Granting
+// requires a user gesture, so when it's missing we surface an "authorize" button
+// in the banner instead of letting the fetch fail with an opaque CORS error.
+function originPattern(url) {
+  const u = new URL(url);
+  return `${u.protocol}//${u.hostname}/*`;
+}
+async function ensureHostAccess(url) {
+  let pattern;
+  try {
+    pattern = originPattern(url);
+  } catch {
+    return true; // malformed URL — let the fetch below surface the real error
+  }
+  if (await chrome.permissions.contains({ origins: [pattern] })) return true;
+  return new Promise((resolve) => {
+    bannerEl.className = "banner warn";
+    bannerEl.textContent = "需要授权读取该网站的 PDF：";
+    const btn = document.createElement("button");
+    btn.className = "mini";
+    btn.style.marginLeft = "8px";
+    btn.textContent = "授权并加载";
+    btn.addEventListener("click", async () => {
+      const granted = await chrome.permissions.request({ origins: [pattern] });
+      if (granted) {
+        hideBanner();
+        resolve(true);
+      } else {
+        showBanner("未授权，无法读取该 PDF。可在扩展「设置 → PDF 接管」里开启「所有 PDF」。", "error");
+        resolve(false);
+      }
+    });
+    bannerEl.appendChild(btn);
+  });
+}
+
 function setTransState(st, kind, text) {
   st.transEl.className = `trans-body ${kind}`;
   if (text != null) st.transEl.textContent = text;
@@ -339,6 +377,20 @@ async function init() {
     titleEl.textContent = "PDF";
   }
   titleEl.title = fileUrl;
+
+  // The same floating ball persists here; clicking it returns to the original PDF.
+  // (If "自动接管" is on for this source the nav gets redirected straight back —
+  // that's the user opting into always-takeover, so we don't special-case it.)
+  window.PdfBilingualBall?.mount({
+    title: "返回原文 PDF（右键：关闭悬浮球）",
+    onActivate: () => {
+      location.href = fileUrl;
+    },
+  });
+
+  // Gate the fetch on host access first; ensureHostAccess shows its own authorize
+  // UI in the banner. Done before the api-key notice so that notice isn't clobbered.
+  if (!(await ensureHostAccess(fileUrl))) return;
 
   if (!settings.apiKey) {
     showBanner("尚未配置 API key —— 点击右上角“设置”填入你的 key 后即可开始翻译。", "warn");

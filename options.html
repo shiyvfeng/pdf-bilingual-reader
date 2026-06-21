@@ -47,6 +47,27 @@
           <input id="autoTranslate" type="checkbox" /> 打开 PDF 后，滚动到的页面自动翻译
         </label>
 
+        <fieldset class="group">
+          <legend>PDF 接管</legend>
+          <label class="check">
+            <input id="pdfBall" type="checkbox" /> 在 PDF 页显示悬浮球（点一下进对照阅读；右键可关闭）
+          </label>
+          <label class="check">
+            <input id="autoIntercept" type="checkbox" /> 自动接管 PDF 链接（点链接直接进对照阅读）
+          </label>
+          <label>
+            范围（同时决定悬浮球出现的页面 与 自动接管的链接）
+            <select id="interceptScope">
+              <option value="arxiv">仅 arXiv 链接</option>
+              <option value="all">所有 PDF 链接（以 .pdf 结尾的网址）</option>
+            </select>
+          </label>
+          <p class="subhint">
+            悬浮球与自动接管都按此范围生效。自动接管关闭时不拦截任何链接，点 PDF 仍走 Chrome
+            原生阅读器、靠悬浮球或工具栏进入对照阅读。选「所有 PDF 链接」需授权访问所有网站，保存时会询问。
+          </p>
+        </fieldset>
+
         <div class="actions">
           <button type="submit" id="save">保存</button>
           <button type="button" id="test">测试连接</button>

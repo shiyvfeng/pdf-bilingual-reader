@@ -11,6 +11,14 @@ export const DEFAULTS = {
   sourceLang: "auto",
   autoTranslate: true, // translate pages as they scroll into view
   concurrency: 2, // max simultaneous translation requests
+  // PDF link takeover. Off by default so a plain PDF click still opens Chrome's
+  // native viewer; the user opts in here (or invokes the toolbar icon manually).
+  autoIntercept: false,
+  interceptScope: "arxiv", // when autoIntercept is on: "arxiv" | "all" (any *.pdf URL)
+  // Floating ball injected on native PDF pages (one-click entry into the viewer).
+  // The handoff's "no injectable DOM" was wrong about the tab's wrapper document —
+  // we can't overlay translation on the PDF, but we can float our own UI on it.
+  pdfBall: true,
 };
 
 export const PROVIDER_DEFAULTS = {

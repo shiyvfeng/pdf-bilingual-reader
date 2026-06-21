@@ -19,6 +19,9 @@ async function load() {
   el("sourceLang").value = s.sourceLang || "";
   el("concurrency").value = s.concurrency || 2;
   el("autoTranslate").checked = s.autoTranslate !== false;
+  el("pdfBall").checked = s.pdfBall !== false;
+  el("autoIntercept").checked = !!s.autoIntercept;
+  el("interceptScope").value = s.interceptScope || "arxiv";
   applyHints();
 }
 
@@ -32,6 +35,9 @@ function collect() {
     sourceLang: el("sourceLang").value.trim() || "auto",
     concurrency: Math.max(1, Math.min(8, Number(el("concurrency").value) || 2)),
     autoTranslate: el("autoTranslate").checked,
+    pdfBall: el("pdfBall").checked,
+    autoIntercept: el("autoIntercept").checked,
+    interceptScope: el("interceptScope").value,
   };
 }
 
@@ -45,7 +51,22 @@ el("provider").addEventListener("change", applyHints);
 
 el("form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  await saveSettings(collect());
+  const s = collect();
+  // "All PDFs" needs host access to arbitrary origins — for the redirect rule, the
+  // viewer's fetch, AND the floating ball's content script (which mirrors this
+  // scope). Ask for it inside this user gesture regardless of auto-intercept; if
+  // denied, fall back to arXiv-only so we never persist a scope we can't honor.
+  if (s.interceptScope === "all") {
+    const granted = await chrome.permissions.request({ origins: ["http://*/*", "https://*/*"] });
+    if (!granted) {
+      s.interceptScope = "arxiv";
+      el("interceptScope").value = "arxiv";
+      await saveSettings(s);
+      setStatus("未授予「访问所有网站」权限，接管范围已退回「仅 arXiv」", "err");
+      return;
+    }
+  }
+  await saveSettings(s);
   setStatus("已保存 ✓", "ok");
 });
 

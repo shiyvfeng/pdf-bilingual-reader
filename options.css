@@ -75,6 +75,25 @@ select:focus {
 .check input {
   width: auto;
 }
+.group {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.group legend {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 0 6px;
+}
+.subhint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
 .actions {
   display: flex;
   align-items: center;

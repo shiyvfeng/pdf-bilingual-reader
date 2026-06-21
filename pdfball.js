@@ -1,0 +1,16 @@
+// Content script on native PDF pages: mount the floating ball (shared UI lives in
+// ball-ui.js, loaded just before this in the same isolated world). Clicking it
+// opens our bilingual viewer for the current PDF — a one-click entry, no toolbar.
+//
+// Where this runs follows settings.interceptScope: arXiv is a static match in the
+// manifest; "all PDFs" is registered dynamically by background.js once the broad
+// host permission is granted. When auto-intercept is on, the DNR redirect fires
+// before this page loads, so the ball simply doesn't appear — the two are
+// complementary. See the handoff "no injectable DOM" correction in CLAUDE.md.
+
+window.PdfBilingualBall?.mount({
+  title: "用双语对照打开（右键：关闭悬浮球）",
+  onActivate: () => {
+    location.href = chrome.runtime.getURL(`viewer.html?file=${encodeURIComponent(location.href)}`);
+  },
+});

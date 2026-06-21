@@ -33,10 +33,9 @@
 
 默认模型（可改）：OpenAI `gpt-4o-mini`、Anthropic `claude-haiku-4-5-20251001`、Gemini `gemini-2.0-flash`。
 
-## 使用
-
-- **直接点 arXiv PDF 链接**：扩展会把 `arxiv.org/pdf/...` 自动接管到对照阅读页。
-- **任意 PDF**：点工具栏图标 → 粘贴 PDF 链接 → "打开"；或在 PDF 标签页里点 "把当前标签页的 PDF 打开为对照阅读"。
+- **悬浮球（最省事）**：PDF 页右侧贴着一个「译」标签（半透明，鼠标移上去变宽、变不透明），点一下即进对照阅读；在对照页里同一个标签再点一下返回原文。**长按会变成圆球、可上下拖动**位置（松手吸回右缘）。右键可「本次关闭 / 永久关闭」，也可在 **设置 → PDF 接管** 里开关。出现范围跟随「范围」设置（仅 arXiv / 所有 .pdf）。（原生 PDF 页的 PDF 内容够不着，但页面可浮 UI，所以标签能在；点它后在我们自己的 viewer 里做双语对照。）
+- **手动打开**：点工具栏图标 → 粘贴 PDF 链接 → "打开"；或在 PDF 标签页里点 "把当前标签页的 PDF 打开为对照阅读"。打开非 arXiv 的源时，阅读页会弹一次"授权并加载"按钮请求该网站权限。
+- **自动接管（可选，默认关）**：在 **设置 → PDF 接管** 里打开"自动接管 PDF 链接"，点 PDF 链接即直接进对照阅读。范围可选"仅 arXiv"或"所有 PDF 链接（.pdf）"；选"所有"会请求一次"访问所有网站"权限。
 - 阅读页：开启"滚动时自动翻译"后，滚到哪翻到哪（只翻看得到的页，省钱）；也可对单页点"翻译 / 重译"。译文按页缓存，重开同一篇不重复花钱。
 
 ---
@@ -63,13 +62,15 @@ arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html
 | 文件 | 作用 |
 |---|---|
 | `manifest.json` | MV3 清单：权限、重定向、viewer/options/popup 入口 |
-| `background.js` | service worker：注册 arXiv→viewer 的动态重定向规则 |
+| `background.js` | service worker：按设置（opt-in）注册 PDF→viewer 的动态重定向规则 |
 | `viewer.html/.css/.js` | 对照阅读页：pdf.js 渲染 + 抽文本 + 翻译 + 懒加载 + 缓存 |
 | `translate.js` | 三家 provider 的直连实现（OpenAI / Anthropic / Gemini） |
 | `markdown.js` | 极简 Markdown→HTML（数学公式暂以原文保留） |
 | `config.js` | 设置默认值 + storage 读写 |
 | `options.html/.css/.js` | 设置页（key / 模型 / 语言 / 测试连接 / 清缓存） |
 | `popup.html/.css/.js` | 工具栏弹窗（打开当前/任意 PDF） |
+| `ball-ui.js` | 悬浮球的共用 UI/交互（吸右、悬停滑出、长按拖动）；内容脚本与 viewer 共用 |
+| `pdfball.js` | 在原生 PDF 页挂悬浮球（调用 `ball-ui.js`）；内容脚本 |
 | `lib/` | 随仓库提供的 pdf.js 构建产物 + cmaps + 标准字体 |
 | `scripts/generate-icons.mjs` | 无依赖生成图标 PNG |
 
@@ -80,7 +81,7 @@ arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html
 - **数学公式不渲染**：LaTeX 以原文文本形式保留（如 `$E=mc^2$`），尚未接 KaTeX。这是"公式能不能接受"这个核心问题的最大改进点。
 - **多栏阅读顺序**：靠 pdf.js 抽取顺序 + prompt 让模型重排，复杂双栏版面可能仍有错序。
 - **扫描件 / 纯图表页**：当前只走文本抽取，扫描页无文本会提示"无可提取文本"（视觉/VLM 路线尚未做）。
-- **拦截范围**：目前只自动接管 arXiv 的 `/pdf/` 链接；其它站点 PDF 可用弹窗手动打开。
+- **拦截范围**：自动接管默认关闭，需在设置里开启；范围可选"仅 arXiv"或"所有 .pdf 链接"。declarativeNetRequest 只能按 URL 匹配，识别不了不以 `.pdf` 结尾、又非 arXiv 的 PDF（如某些期刊的动态链接）——这类用弹窗手动打开。
 - **登录墙后的期刊 PDF** 不在范围内。
 
 ## 路线图（对应 handoff 的"🔓 留白"）
@@ -90,7 +91,7 @@ arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html
 - [ ] 多栏版面检测与阅读顺序修复（§A / §D）
 - [ ] 流式"边翻边显示"（§E）
 - [ ] 可选自托管后端（BabelDOC / pdf2zh）作为高保真后端（§B）
-- [ ] 自定义 endpoint 的 host 权限走 optional_host_permissions
+- [x] PDF 接管改 opt-in + 范围泛化到「所有 .pdf」（广域走 `optional_host_permissions` 运行时申请）
 
 ## 隐私
 
