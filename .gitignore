@@ -1,3 +1,7 @@
 node_modules/
 .DS_Store
 *.log
+
+# Local-only: planning handoff doc and manual test samples (not part of the product)
+pdf-bilingual-reader-handoff.md
+test-v1/
