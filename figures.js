@@ -57,6 +57,108 @@ function toFrac(box, view) {
   };
 }
 
+// ----- borderless-table detection (text layout only) -----
+
+// Many academic tables have NO ruling lines, so the vector/image pass can't see
+// them — their cells then linearise into the prose and the translator garbles
+// the numbers. We catch them from text geometry: ≥3 vertically-contiguous rows
+// whose cells line up into ≥3 shared columns. Column alignment is what separates
+// a table from prose (prose lines, even with inline citations, don't align).
+function detectTextTables(textItems, pageView) {
+  const [vx0, vy0, vx1, vy1] = pageView;
+  const pw = vx1 - vx0;
+  const toks = textItems.filter((t) => t.str && t.str.trim());
+  if (toks.length < 9) return [];
+
+  const heights = toks.map((t) => t.y1 - t.y0).filter((h) => h > 0).sort((a, b) => a - b);
+  const lh = heights[Math.floor(heights.length / 2)] || 10;
+  const yTol = Math.max(2, lh * 0.6);
+
+  // Group tokens into rows by baseline y (top→bottom).
+  const rows = [];
+  for (const t of toks.slice().sort((a, b) => b.y0 - a.y0)) {
+    const last = rows[rows.length - 1];
+    if (last && Math.abs(last.y - t.y0) <= yTol) {
+      last.items.push(t);
+      last.y = (last.y * last.n + t.y0) / (last.n + 1);
+      last.n++;
+    } else rows.push({ y: t.y0, n: 1, items: [t] });
+  }
+  for (const r of rows) r.items.sort((a, b) => a.x0 - b.x0);
+
+  // A "columnar" row: ≥3 cells with ≥2 real inter-cell gaps (not a prose line).
+  const colGap = 0.015 * pw;
+  for (const r of rows) {
+    let gaps = 0;
+    for (let i = 1; i < r.items.length; i++)
+      if (r.items[i].x0 - r.items[i - 1].x1 > colGap) gaps++;
+    r.col = r.items.length >= 3 && gaps >= 2;
+  }
+
+  const tables = [];
+  let i = 0;
+  while (i < rows.length) {
+    if (!rows[i].col) {
+      i++;
+      continue;
+    }
+    // Extend the run over columnar rows, tolerating up to 2 non-columnar rows in
+    // a row (interspersed sub-headers like "General VLMs").
+    let end = i, miss = 0;
+    for (let k = i + 1; k < rows.length; k++) {
+      if (rows[k].col) {
+        end = k;
+        miss = 0;
+      } else if (++miss > 2) break;
+    }
+    const run = rows.slice(i, end + 1);
+    const colRows = run.filter((r) => r.col);
+    if (colRows.length >= 3) {
+      // Cluster the cell left-x across the run into columns; keep columns shared
+      // by at least half the columnar rows.
+      const xs = [];
+      for (const r of colRows) for (const it of r.items) xs.push(it.x0);
+      xs.sort((a, b) => a - b);
+      const cols = [];
+      for (const x of xs) {
+        const c = cols[cols.length - 1];
+        if (c && x - c.x <= 0.02 * pw) {
+          c.count++;
+          c.x = (c.x * (c.count - 1) + x) / c.count;
+        } else cols.push({ x, count: 1 });
+      }
+      const strong = cols.filter((c) => c.count >= colRows.length * 0.5);
+      if (strong.length >= 3) {
+        let b = [1e9, 1e9, -1e9, -1e9];
+        for (const r of run)
+          for (const it of r.items)
+            b = [Math.min(b[0], it.x0), Math.min(b[1], it.y0), Math.max(b[2], it.x1), Math.max(b[3], it.y1)];
+        // Absorb adjacent narrow aligned rows (header / unit rows) above & below,
+        // but never a wide prose line (single item > half the table width).
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const r of rows) {
+            if (r.y >= b[1] && r.y <= b[3]) continue;
+            const near = (r.y > b[3] && r.y - b[3] < 2.5 * lh) || (r.y < b[1] && b[1] - r.y < 2.5 * lh);
+            if (!near || r.items.length < 2) continue;
+            const inX = r.items.every((it) => it.x0 >= b[0] - 0.015 * pw && it.x1 <= b[2] + 0.015 * pw);
+            const widest = Math.max(...r.items.map((it) => it.x1 - it.x0));
+            if (inX && widest < 0.55 * (b[2] - b[0])) {
+              for (const it of r.items)
+                b = [Math.min(b[0], it.x0), Math.min(b[1], it.y0), Math.max(b[2], it.x1), Math.max(b[3], it.y1)];
+              grew = true;
+            }
+          }
+        }
+        tables.push(b);
+      }
+    }
+    i = end + 1;
+  }
+  return tables;
+}
+
 // ----- region detection -----
 
 /**
@@ -173,6 +275,10 @@ export function detectRegions({ images = [], paths = [], textItems = [], pageVie
     // protects a paragraph sitting over a faint background image from being lost.
     if (keep) kept.push({ box: b, removeText: !looksProse });
   }
+
+  // Borderless tables: grid-aligned text the vector/image pass can't see. Always
+  // remove their text (it's the garbled cells we're replacing with a crop).
+  for (const box of detectTextTables(textItems, pageView)) kept.push({ box, removeText: true });
   if (!kept.length) return [];
 
   // Merge overlapping / adjacent kept boxes (a figure = image + annotations).
