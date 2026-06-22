@@ -19,6 +19,7 @@ async function load() {
   el("sourceLang").value = s.sourceLang || "";
   el("concurrency").value = s.concurrency || 2;
   el("autoTranslate").checked = s.autoTranslate !== false;
+  el("embedFigures").checked = s.embedFigures !== false;
   el("pdfBall").checked = s.pdfBall !== false;
   el("autoIntercept").checked = !!s.autoIntercept;
   el("interceptScope").value = s.interceptScope || "arxiv";
@@ -35,6 +36,7 @@ function collect() {
     sourceLang: el("sourceLang").value.trim() || "auto",
     concurrency: Math.max(1, Math.min(8, Number(el("concurrency").value) || 2)),
     autoTranslate: el("autoTranslate").checked,
+    embedFigures: el("embedFigures").checked,
     pdfBall: el("pdfBall").checked,
     autoIntercept: el("autoIntercept").checked,
     interceptScope: el("interceptScope").value,

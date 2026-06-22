@@ -14,14 +14,15 @@
 ## 当前实现（MVP，文本抽取路线）
 
 - `background.js`：`declarativeNetRequest` **动态**规则（动态是因为重定向目标含运行时扩展 id）把 PDF 链接的 `main_frame` 重定向到 `viewer.html?file=\0`（`\0`=整段匹配 URL）。**接管是 opt-in**：`settings.autoIntercept`（默认 `false`）是总开关；`settings.interceptScope` = `arxiv`（规则 id 1，正则 `^https?://(?:[a-z0-9-]+\.)?arxiv\.org/pdf/.*`，靠 manifest 的 arxiv host 权限）或 `all`（额外加规则 id 2，正则 `^https?://[^?#]*\.[pP][dD][fF](?:[?#].*)?$`，**仅在广域 optional 权限已授予时才注册**）。`syncRules()` 幂等：每次先清 id 1/2 再按当前设置+权限重建；触发点 = `onInstalled`/`onStartup`/`storage.onChanged`(settings)/`permissions.onAdded`/`onRemoved`。DNR 只能按 URL 匹配、看不到 Content-Type，所以「所有 PDF」只能靠 `.pdf` 结尾这个 URL 启发式。
-- `viewer.js`：（fetch 前先过 `ensureHostAccess()` 主机权限闸门——arXiv/三家接口走 manifest 权限，其它源缺权限时在 banner 里弹「授权并加载」按钮、在用户手势内 `permissions.request`）→ fetch PDF → pdf.js（worker/cmap/字体都用 `chrome.runtime.getURL` 指向本地 `lib/`）→ 每页一行 `[canvas | 译文]`，单滚动容器、按页天然对齐（不做双栏滚动同步）。`IntersectionObserver` 懒渲染 + 懒翻译；并发门 `acquire/release`；auto 翻译有 near-viewport 守卫防止快速滚动时翻译已划过的页（省钱）；按页缓存于 `chrome.storage.local` 键 `tr:<url>::<page>::<provider>::<model>::<lang>`。**注意**：每页 canvas 渲染后不回收，长文档（数百页）会涨内存——见下一步「大文档虚拟化」。
+- `viewer.js`：（fetch 前先过 `ensureHostAccess()` 主机权限闸门——arXiv/三家接口走 manifest 权限，其它源缺权限时在 banner 里弹「授权并加载」按钮、在用户手势内 `permissions.request`）→ fetch PDF → pdf.js（worker/cmap/字体都用 `chrome.runtime.getURL` 指向本地 `lib/`）→ 每页一行 `[canvas | 译文]`，单滚动容器、按页天然对齐（不做双栏滚动同步；row `align-items:stretch` 让译文栏撑满页高，骨架屏才能整页）。`IntersectionObserver` 懒渲染 + 懒翻译；并发门 `acquire/release`；auto 翻译有 near-viewport 守卫防止快速滚动时翻译已划过的页（省钱）；按页缓存于 `chrome.storage.local` 键 `tr:<url>::<page>::<provider>::<model>::<lang>::<fig|txt>`（末段 = `embedFigures` 开关，切换即重译）。**翻译流程**（`translatePage`）：`ensureAnalysis(idx)` 取 `{regions, markedText}`（记忆化）→ 无正文但有图 = 直接出图、不调 API（整页图/扫描页）→ 有正文则调 API、`ensureCrops(idx)` 离屏整页渲染后裁图、`injectFigures()` 把 `{{FIGURE_n}}` 占位符换回 `<img>`、模型漏掉的占位符对应图追加到末尾。翻译中 `showSkeleton()` 显示整页 shimmer 骨架屏。导出 `exportBilingual()` 经 `mdWithFigures()` 把占位符换成内嵌 dataURL 图（路线图 §2「导出带图」）。**注意**：每页 canvas + 裁出的图 dataURL 渲染后都不回收，长文档（数百页）会涨内存——见下一步「大文档虚拟化」。
+- `figures.js`（**纯函数、无 pdf.js/DOM 依赖，故 `node` 可单测**）：图/表检测 + 占位符。`detectRegions({images,paths,textItems,pageView})`：矢量墨迹(paths，含 image mask)+图像(images) 的 user-space bbox 栅格化到粗网格 → 连通域聚类 → 按「是图像 / 够大且非细线且填充率够 / 不像正文」保留、合并相邻块、按阅读序(user-y 降序)编号。**保守且只增不减**：漏检只是「这块没图」，误检会把正文当图删掉，故 `looksProse`(≥4 项且均长≥25 字)的块永不裁、永不删字；`removeText` 仅对非正文块为真。`buildMarkedText()`：按内容序拼页文本，删掉「删字」块圈住的文字、在该位置插 `{{FIGURE_n}}`（无文字的图锚到其下方图注前），再做与旧 `extractPageText` 一致的页码/arXiv 角标清洗。viewer 侧 `rawGraphics()` 走 `page.getOperatorList()`、按 save/restore/`transform` 跟踪 CTM，`Util.getAxialAlignedBoundingBox` 把 image 单位方阵 / `constructPath` 的 `args[2]` 局部 bbox 映射到 user space。**已验证**：真实 arXiv PDF p3 Figure 1 的 58 个乱序标签碎片被删除换成整图、正文 2541 字保留，纯文字页(p6) 零误检。**已知局限**：旋转页(`page.rotate`)的 frac 会错；无框线纯文字表格检不到；重矢量框的代码/JSON 清单会被当图裁出（反而规避了字面 token 被译，可接受）。
 - `ball-ui.js` + `pdfball.js`：**悬浮球**。`ball-ui.js` 是**两边共用**的纯 classic 脚本（无 import/export），挂 `window.PdfBilingualBall.mount({title,onActivate})`，封装全部交互：**停靠/悬停 = 右侧贴边的左圆角药丸**（`right:0`、半透明→悬停变宽+不透明；右缘始终贴死，这样光标到不了"球与边框间的缝"——原生 PDF 页上 plugin 上的 mousemove 到不了文档，只能靠元素自身 enter/leave，留缝必抖，故"右侧填死"）、**长按 `200ms` 才变圆球拖动**（自由跟手，松手吸回右缘对应高度、变回药丸，位置存 `chrome.storage.local` 的 `pdfBallPos` 比例键、两个上下文共享）、右键菜单「本次关闭」(写 `sessionStorage`，限本标签)/「永久关闭」(写 `settings.pdfBall=false`)。它在**内容脚本隔离世界**和**我们的 viewer 扩展页**都能跑（chrome.storage 两处都有）。
   - 原生 PDF 页：`pdfball.js`（内容脚本，紧跟 ball-ui.js 同序注入、同世界共享 global）调 `mount`，`onActivate` → `location.href` 跳 `viewer.html?file=<当前URL>`。
   - viewer 内：`viewer.js` 经 `<script src="ball-ui.js">`（classic，在 module 之前）拿到同一 global，`onActivate` → `location.href = fileUrl` **返回原文 PDF**。
   - **范围继承 `interceptScope`**：arxiv 是 manifest 静态 `content_scripts`；`all` 由 `background.js` 的 `syncContentScripts()` 用 `chrome.scripting.registerContentScripts`（id `pdfball-all`，match `*://*/*.pdf*`）动态注册，门槛 = 广域 optional 权限（与 `all` 接管共用那次授权）。需 manifest `scripting` 权限。
   - 开关 = `settings.pdfBall`（默认 `true`）。**和 autoIntercept 互补**：自动接管开着时 DNR 在原生页加载前就重定向了，球在原生页自然不出现。够不到 PDF 内容、只浮在外层 wrapper 文档上——见决策 #1 的易混淆注。
-- `translate.js`：OpenAI 兼容 / Anthropic（带 `anthropic-dangerous-direct-browser-access` 头）/ Gemini，三个小函数。
-- `config.js`：`DEFAULTS` + `PROVIDER_DEFAULTS` + storage 读写。
+- `translate.js`：OpenAI 兼容 / Anthropic（带 `anthropic-dangerous-direct-browser-access` 头）/ Gemini，三个小函数。系统提示词额外要求**原样保留 `{{FIGURE_n}}` 占位符**（独占一行、不译不改不删），供 viewer 翻译后换回裁图。
+- `config.js`：`DEFAULTS` + `PROVIDER_DEFAULTS` + storage 读写。`embedFigures`（默认 `true`）= 图/表裁图嵌入译文总开关，设置页可关。
 - `markdown.js`：极简 MD→HTML，**先 HTML 转义再解析**（所以块级语法里 `>` 要按 `&gt;` 匹配）。数学公式原样保留，未接 KaTeX。
 
 ## 关键约束 / 易踩坑
@@ -37,7 +38,9 @@
 
 ```bash
 node --check <file.js>                 # 语法（package.json 已设 type:module）
-node --input-type=module -e '...'      # 单测 markdown.js 等纯函数
+node --input-type=module -e '...'      # 单测 markdown.js / figures.js 等纯函数
+# figures.js 可对 test-v1/*.pdf 跑端到端检测：node 里 import lib/pdf.mjs 拿 OPS/Util，
+# 复刻 viewer 的 rawGraphics()+extractTextItems()，喂给 detectRegions/buildMarkedText 打印结果
 npm run icons                          # 生成图标
 ```
 
@@ -47,9 +50,9 @@ npm run icons                          # 生成图标
 
 1. ✅ **接管改 opt-in + PDF 范围泛化**（done）。auto-takeover 变设置开关（默认关）；范围 arxiv→「所有 .pdf」；广域用 optional 权限运行时申请，保持商店审核干净。涉及 `config.js`/`manifest.json`/`background.js`/`options.*`/`viewer.js`。
 1b. ✅ **PDF 页悬浮球入口**（done，`ball-ui.js`+`pdfball.js`）。原生 PDF 页右侧浮「译」球一键进对照阅读，取代「工具栏图标→弹窗」两步；viewer 内同一个球点击返回原文。右侧贴边药丸（悬停变宽、右缘填死防 hover 抖动）、长按变圆球拖动+吸回、右键本次/永久关闭、设置开关；**范围继承 `interceptScope`**（arxiv 静态、`all` 动态注册）。**可选待办**：viewer 内的球目前是「返回原文 PDF」(导航)，若想要「译文显隐」就地 toggle 可再加；`all` 范围的 `.pdf` 启发式同 DNR 一样漏不带 `.pdf` 后缀的源。
-2. **导出带图（轻量版）+ 阅读体验打磨**。`exportBilingual()` 现在只导文字——把每页 canvas 一并存进导出物，信息不丢；深色模式、左右对齐微调。
-3. **大文档 canvas 虚拟化**。现 `viewer.js` 每页 canvas 渲染后永不释放，数百页会爆内存——滚出视野的 canvas 回收。现实现唯一会真绷不住的点。
-4. **图表嵌入译文流（完整版）**。从页面裁出图表 bbox（pdf.js image XObject 变换矩阵 / 大块留白推断）按位置嵌进右栏，读译文时图文一体。本批最重。
+2. 🟡 **导出带图 + 阅读体验打磨**（主体 done）。✅ 图/表裁图嵌入译文流（见 `figures.js`，治住「图翻译后没了 / 表格乱码」与报告 L3/C7：图内乱序标签删掉换整图）；✅ 翻译中整页 shimmer 骨架屏（替代仅顶部「翻译中」提示）；✅ `exportBilingual()` 导出内嵌图/表 dataURL。**剩余**：深色模式、左右对齐微调；真实 Chrome 重译验证检测精度（阈值在 `figures.js`，按实测调）。
+3. **大文档 canvas 虚拟化**。现 `viewer.js` 每页 canvas + 裁出的图 dataURL 渲染后永不释放，数百页会爆内存——滚出视野的回收。现实现唯一会真绷不住的点。
+4. **图表嵌入译文流（完整版）**。§2 已用「裁图按阅读位嵌入」实现务实版（绕开坐标重建）；完整版指真正的版面重排/图文环绕，非必须，视实测决定是否做。
 5. **KaTeX 公式渲染**。`markdown.js` 已把 `$...$` 原样保留，只差接 KaTeX。handoff 列第一，但实测未进痛点，降到这。
 
 更远（handoff 的 🔓）：多栏阅读顺序修复 → 跨页上下文/术语表一致性 → 视觉/VLM fallback（扫描件）→ 流式渲染 → 可选自托管后端（BabelDOC 级保真）。上架那条线（跨浏览器、隐私说明、引导/无 key 态）等「要发布给别人」时再起。

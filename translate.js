@@ -29,6 +29,11 @@ function buildSystemPrompt(settings) {
     // </silence> to </沉默> or a JSON key is wrong; they are literal strings, not prose.
     `Reproduce code blocks, JSON, and structured listings verbatim inside a fenced code block, and do NOT translate ` +
     `their keys or special/literal tokens such as </silence>, </response>, </delegation>, <image>, or <12.0 seconds>. ` +
+    // Figure/table placeholders the viewer injected at the spot where a cropped image
+    // will be re-inserted. They MUST survive verbatim, each alone on its own line, in
+    // the same reading position — the viewer swaps them back to images after translation.
+    `If you see placeholder tokens of the exact form {{FIGURE_1}}, {{FIGURE_2}}, … keep each one verbatim on its own ` +
+    `line at the same position in the text; never translate, renumber, merge, drop, or add such tokens. ` +
     // References must stay searchable: transliterating an author name into the target
     // script produces wrong, unsearchable names.
     `For bibliography/reference entries (lines starting with "[n]"), keep author names, paper/venue titles, URLs, and ` +
