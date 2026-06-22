@@ -11,10 +11,15 @@ import * as pdfjsLib from "./lib/pdf.mjs";
 import { getSettings, saveSettings, resolveModel } from "./config.js";
 import { translateText } from "./translate.js";
 import { renderMarkdown } from "./markdown.js";
+import { detectRegions, buildMarkedText, MARKER_RE } from "./figures.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("lib/pdf.worker.mjs");
 const CMAP_URL = chrome.runtime.getURL("lib/cmaps/");
 const FONT_URL = chrome.runtime.getURL("lib/standard_fonts/");
+const { OPS, Util } = pdfjsLib;
+// Scale for the off-screen render we crop figures/tables out of. ~2× keeps a
+// half-page figure crisp without exploding memory (released right after crop).
+const FIG_SCALE = 2;
 
 const $ = (sel) => document.querySelector(sel);
 const pagesEl = $("#pages");
@@ -114,7 +119,10 @@ function updateStatus() {
 // ----- translation cache -----
 
 function cacheKey(page) {
-  return `tr:${fileUrl}::${page}::${settings.provider}::${resolveModel(settings)}::${settings.targetLang}`;
+  // The figure-embedding mode changes the translated text itself (markers in,
+  // figure/table text out), so it's part of the key — toggling it re-translates.
+  const fig = settings.embedFigures ? "fig" : "txt";
+  return `tr:${fileUrl}::${page}::${settings.provider}::${resolveModel(settings)}::${settings.targetLang}::${fig}`;
 }
 async function cacheGet(page) {
   const k = cacheKey(page);
@@ -145,29 +153,160 @@ function release() {
 
 // ----- pdf text + rendering -----
 
-async function extractPageText(page) {
+// Text-content items reduced to what figures.js needs: a user-space bbox per
+// item ([x,y] = baseline origin from the transform; width/height already in
+// user units), the string, and the end-of-line flag.
+async function extractTextItems(page) {
   const tc = await page.getTextContent();
-  let out = "";
-  for (const item of tc.items) {
-    out += item.str;
-    if (item.hasEOL) out += "\n";
-    else if (item.str && !item.str.endsWith(" ")) out += " ";
+  const items = [];
+  for (const it of tc.items) {
+    if (typeof it.str !== "string") continue;
+    const t = it.transform;
+    const x = t[4];
+    const y = t[5];
+    const w = it.width || 0;
+    const h = it.height || Math.hypot(t[1], t[3]) || 0;
+    items.push({ x0: x, y0: y, x1: x + w, y1: y + h, str: it.str, hasEOL: !!it.hasEOL });
   }
-  // Strip page furniture before it reaches the per-page translator, where it
-  // otherwise gets woven into the prose (e.g. a footer page number ending up
-  // mid-sentence). We only drop the arXiv/DOI stamp and lines that are exactly
-  // THIS page's number, so body text is never touched.
-  const pageNo = String(page.pageNumber || "");
-  return out
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/arXiv:\S+(?:\s+\[[^\]]+\])?(?:\s+\d{1,2}\s+\w+\s+\d{4})?/g, "")
-    .split("\n")
-    .filter((ln) => ln.trim() !== pageNo)
-    .join("\n")
-    // Footer page number that landed at the very end without its own line break.
-    .replace(new RegExp(`[\\s,，、]+${pageNo}\\s*$`), "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  return items;
+}
+
+// Walk the page's operator list, tracking the graphics CTM (save/restore/cm),
+// and collect user-space bounding boxes of painted images vs. vector ink. Image
+// masks (often glyph-like vector art) count as ink. constructPath args carry a
+// precomputed local-space bbox at index 2 which we map through the CTM.
+async function rawGraphics(page) {
+  const { fnArray, argsArray } = await page.getOperatorList();
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const stack = [];
+  const images = [];
+  const paths = [];
+  const isImg = (fn) =>
+    fn === OPS.paintImageXObject ||
+    fn === OPS.paintImageXObjectRepeat ||
+    fn === OPS.paintInlineImageXObject ||
+    fn === OPS.paintInlineImageXObjectGroup;
+  const isMask = (fn) =>
+    fn === OPS.paintImageMaskXObject ||
+    fn === OPS.paintImageMaskXObjectGroup ||
+    fn === OPS.paintImageMaskXObjectRepeat ||
+    fn === OPS.paintSolidColorImageMask;
+  for (let i = 0; i < fnArray.length; i++) {
+    const fn = fnArray[i];
+    if (fn === OPS.save) stack.push(ctm.slice());
+    else if (fn === OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === OPS.transform) ctm = Util.transform(ctm, argsArray[i]);
+    else if (isImg(fn)) images.push(Util.getAxialAlignedBoundingBox([0, 0, 1, 1], ctm));
+    else if (isMask(fn)) paths.push(Util.getAxialAlignedBoundingBox([0, 0, 1, 1], ctm));
+    else if (fn === OPS.constructPath) {
+      const lb = argsArray[i] && argsArray[i][2];
+      if (lb && Number.isFinite(lb[0]) && Number.isFinite(lb[2]))
+        paths.push(Util.getAxialAlignedBoundingBox(lb, ctm));
+    }
+  }
+  return { images, paths };
+}
+
+// Per-page analysis: detected figure/table regions + the translation input text
+// (figure/table text removed, {{FIGURE_n}} placeholders inserted). Memoized.
+async function ensureAnalysis(idx) {
+  const st = pageState[idx];
+  if (st.analysis) return st.analysis;
+  const page = await pdfDoc.getPage(idx + 1);
+  const items = await extractTextItems(page);
+  let regions = [];
+  if (settings.embedFigures) {
+    try {
+      const { images, paths } = await rawGraphics(page);
+      regions = detectRegions({ images, paths, textItems: items, pageView: page.view });
+    } catch (e) {
+      console.warn("figure detect failed on page", idx + 1, e);
+    }
+  }
+  const markedText = buildMarkedText(items, regions, page.pageNumber);
+  st.analysis = { regions, markedText };
+  return st.analysis;
+}
+
+// Render the page once off-screen at FIG_SCALE and crop every region that still
+// needs a bitmap. dataURLs are stashed on the region objects (memoized).
+async function ensureCrops(idx) {
+  const st = pageState[idx];
+  const regions = st.analysis?.regions || [];
+  const todo = regions.filter((r) => !r.dataURL);
+  if (!todo.length) return;
+  try {
+    const page = await pdfDoc.getPage(idx + 1);
+    const viewport = page.getViewport({ scale: FIG_SCALE });
+    const full = document.createElement("canvas");
+    full.width = Math.ceil(viewport.width);
+    full.height = Math.ceil(viewport.height);
+    const ctx = full.getContext("2d");
+    ctx.fillStyle = "#fff"; // pdf.js renders on transparent; flatten to white
+    ctx.fillRect(0, 0, full.width, full.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    for (const r of todo) r.dataURL = cropFrac(full, r.frac);
+  } catch (e) {
+    console.warn("figure crop failed on page", idx + 1, e);
+  }
+}
+
+function cropFrac(full, frac) {
+  const padX = full.width * 0.006;
+  const padY = full.height * 0.004;
+  const sx = Math.max(0, Math.floor(frac.left * full.width - padX));
+  const sy = Math.max(0, Math.floor(frac.top * full.height - padY));
+  const sw = Math.min(full.width - sx, Math.ceil((frac.right - frac.left) * full.width + 2 * padX));
+  const sh = Math.min(full.height - sy, Math.ceil((frac.bottom - frac.top) * full.height + 2 * padY));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, sw);
+  c.height = Math.max(1, sh);
+  c.getContext("2d").drawImage(full, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c.toDataURL("image/png");
+}
+
+function figureHtml(r) {
+  return `<figure class="trans-fig"><img src="${r.dataURL}" alt="图/表 ${r.id}" loading="lazy"></figure>`;
+}
+
+// Swap {{FIGURE_n}} placeholders in the translated HTML back to the cropped
+// images. Any region whose placeholder the model dropped is appended at the end
+// so a figure is never silently lost.
+function injectFigures(html, regions) {
+  if (!regions.length) return html;
+  const byId = (n) => regions.find((r) => r.id === +n);
+  const used = new Set();
+  const swap = (_, n) => {
+    const r = byId(n);
+    if (!r || !r.dataURL) return "";
+    used.add(+n);
+    return figureHtml(r);
+  };
+  const pWrapped = new RegExp(`<p>\\s*${MARKER_RE.source}\\s*</p>`, "g");
+  html = html.replace(pWrapped, swap).replace(new RegExp(MARKER_RE.source, "g"), swap);
+  const leftover = regions.filter((r) => r.dataURL && !used.has(r.id));
+  if (leftover.length) {
+    html +=
+      `<div class="trans-fig-extra"><div class="trans-fig-note">附：本页未能在译文中定位的图 / 表</div>` +
+      leftover.map(figureHtml).join("") +
+      `</div>`;
+  }
+  return html;
+}
+
+// Full-height shimmer placeholder shown while a page is being translated, so the
+// right column reserves the page's height instead of collapsing to a one-line hint.
+function showSkeleton(st) {
+  st.transEl.className = "trans-body skeleton-wrap";
+  st.transEl.innerHTML =
+    '<div class="skeleton" aria-label="翻译中">' +
+    '<div class="sk-line h-title w60"></div>' +
+    '<div class="sk-line w100"></div><div class="sk-line w97"></div><div class="sk-line w95"></div><div class="sk-line w70"></div>' +
+    '<div class="sk-gap"></div>' +
+    '<div class="sk-line w100"></div><div class="sk-line w92"></div><div class="sk-line w98"></div><div class="sk-line w55"></div>' +
+    '<div class="sk-block"></div>' +
+    '<div class="sk-line w100"></div><div class="sk-line w94"></div><div class="sk-line w88"></div><div class="sk-line w60"></div>' +
+    "</div>";
 }
 
 async function renderCanvas(page, canvas) {
@@ -176,11 +315,13 @@ async function renderCanvas(page, canvas) {
   const scale = Math.min(2.2, Math.max(1, targetWidth / base.width));
   const dpr = window.devicePixelRatio || 1;
   const viewport = page.getViewport({ scale });
+  // Reserve the display height up front (before the bitmap paints) so the row —
+  // and the translation skeleton on the right — gets the page's full height.
+  canvas.style.width = `${Math.floor(viewport.width)}px`;
+  canvas.style.height = `${Math.floor(viewport.height)}px`;
   const ctx = canvas.getContext("2d");
   canvas.width = Math.floor(viewport.width * dpr);
   canvas.height = Math.floor(viewport.height * dpr);
-  canvas.style.width = `${Math.floor(viewport.width)}px`;
-  canvas.style.height = `${Math.floor(viewport.height)}px`;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   await page.render({ canvasContext: ctx, viewport }).promise;
 }
@@ -190,26 +331,44 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
   if (!st || st.translating) return;
   if (st.done && !force) return;
 
-  if (!settings.apiKey) {
-    setTransState(st, "error", "未配置 API key —— 点右上角“设置”填入后即可翻译。");
-    return;
-  }
-
   st.translating = true;
   st.btn.disabled = true;
-  setTransState(st, "loading", "翻译中…");
+  showSkeleton(st);
   updateStatus();
 
   try {
+    const { regions, markedText } = await ensureAnalysis(idx);
+    const prose = markedText.replace(MARKER_RE, "").trim();
+
+    // No prose to translate. If we cropped figures/tables, show those (no API
+    // call needed — covers full-page figures and scanned pages); else say so.
+    if (prose.length < 2) {
+      if (regions.length) {
+        await ensureCrops(idx);
+        const figs = regions.filter((r) => r.dataURL).map(figureHtml).join("");
+        if (figs) {
+          st.transEl.className = "trans-body";
+          st.transEl.innerHTML = figs;
+        } else {
+          setTransState(st, "empty", "（本页为图像，裁剪失败）");
+        }
+      } else {
+        setTransState(st, "empty", "（本页无可提取文本，可能是整页图表 / 扫描页）");
+      }
+      st.done = true;
+      st.btn.textContent = "重译";
+      return;
+    }
+
+    // Prose needs the API; surface the key notice only now (a key isn't needed
+    // for the figures-only case above). st.done stays false so it retries.
+    if (!settings.apiKey) {
+      setTransState(st, "error", "未配置 API key —— 点右上角“设置”填入后即可翻译。");
+      return;
+    }
+
     let md = force ? null : await cacheGet(idx + 1);
     if (md == null) {
-      const page = await pdfDoc.getPage(idx + 1);
-      const text = await extractPageText(page);
-      if (!text || text.length < 2) {
-        setTransState(st, "empty", "（本页无可提取文本，可能是整页图表 / 扫描页）");
-        st.done = true;
-        return;
-      }
       await acquire();
       try {
         // Auto-translation only: if the user scrolled far away while this page
@@ -220,14 +379,15 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
           setTransState(st, "loading", "尚未翻译");
           return;
         }
-        md = await translateText(text, settings);
+        md = await translateText(markedText, settings);
       } finally {
         release();
       }
       await cacheSet(idx + 1, md);
     }
+    await ensureCrops(idx);
     st.transEl.className = "trans-body";
-    st.transEl.innerHTML = renderMarkdown(md);
+    st.transEl.innerHTML = injectFigures(renderMarkdown(md), regions);
     st.done = true;
     st.btn.textContent = "重译";
   } catch (e) {
@@ -321,16 +481,45 @@ function kickVisible() {
   }
 }
 
-// Dump every page's cached translation into one Markdown file and download it.
-// Lets you review the whole document at once (and is just a handy export).
+// Replace the {{FIGURE_n}} markers in a page's cached translation with the
+// page's cropped figures/tables as embedded data-URL images, so the exported
+// file carries the figures too (roadmap §2 "导出带图"). Pages translated without
+// markers (or with figures off) export as text, unchanged.
+async function mdWithFigures(idx, md) {
+  if (!/\{\{\s*FIGURE[_ ]?\d+\s*\}\}/.test(md)) return md;
+  let regions;
+  try {
+    ({ regions } = await ensureAnalysis(idx));
+    await ensureCrops(idx);
+  } catch {
+    return md.replace(MARKER_RE, "");
+  }
+  const byId = (n) => regions.find((r) => r.id === +n);
+  const used = new Set();
+  let body = md.replace(new RegExp(MARKER_RE.source, "g"), (_, n) => {
+    const r = byId(n);
+    if (!r || !r.dataURL) return "";
+    used.add(+n);
+    return `\n\n![图/表 ${n}](${r.dataURL})\n\n`;
+  });
+  const extra = regions.filter((r) => r.dataURL && !used.has(r.id));
+  if (extra.length)
+    body += "\n\n" + extra.map((r) => `![图/表 ${r.id}](${r.dataURL})`).join("\n\n");
+  return body;
+}
+
+// Dump every page's cached translation into one Markdown file and download it,
+// with figures/tables embedded as images. Lets you review the whole document at
+// once (and is just a handy export).
 async function exportBilingual() {
   if (!pdfDoc) return;
+  statusEl.textContent = "正在生成导出…";
   const out = [`# ${titleEl.textContent}`, ``, `> 来源：${fileUrl}`, ``];
   let missing = 0;
   for (let i = 0; i < pdfDoc.numPages; i++) {
     const md = await cacheGet(i + 1);
     out.push(``, `---`, ``, `## 第 ${i + 1} 页`, ``);
-    if (md && md.trim()) out.push(md);
+    if (md && md.trim()) out.push(await mdWithFigures(i, md));
     else {
       out.push(`_（本页尚未翻译）_`);
       missing++;

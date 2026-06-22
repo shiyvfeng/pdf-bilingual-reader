@@ -19,6 +19,10 @@ export const DEFAULTS = {
   // The handoff's "no injectable DOM" was wrong about the tab's wrapper document —
   // we can't overlay translation on the PDF, but we can float our own UI on it.
   pdfBall: true,
+  // Detect figures/tables on each page and re-insert them as cropped images into
+  // the translation column (roadmap §2). Figures/tables otherwise vanish or garble
+  // when only the text is translated. Off → behave like the text-only MVP.
+  embedFigures: true,
 };
 
 export const PROVIDER_DEFAULTS = {
