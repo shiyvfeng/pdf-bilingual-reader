@@ -145,9 +145,22 @@ function detectTextTables(textItems, pageView) {
             const inX = r.items.every((it) => it.x0 >= b[0] - 0.015 * pw && it.x1 <= b[2] + 0.015 * pw);
             const widest = Math.max(...r.items.map((it) => it.x1 - it.x0));
             if (inX && widest < 0.55 * (b[2] - b[0])) {
+              let expanded = b;
               for (const it of r.items)
-                b = [Math.min(b[0], it.x0), Math.min(b[1], it.y0), Math.max(b[2], it.x1), Math.max(b[3], it.y1)];
-              grew = true;
+                expanded = [
+                  Math.min(expanded[0], it.x0),
+                  Math.min(expanded[1], it.y0),
+                  Math.max(expanded[2], it.x1),
+                  Math.max(expanded[3], it.y1),
+                ];
+              // Averaging identical baselines can differ from the original y by
+              // a few ulps (e.g. 255.234 vs 255.23400000000004). Such a row may
+              // look just outside `b` while its item boxes are already fully
+              // contained. Only repeat when the bounds actually expanded.
+              if (expanded.some((value, index) => value !== b[index])) {
+                b = expanded;
+                grew = true;
+              }
             }
           }
         }
