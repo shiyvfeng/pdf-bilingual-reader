@@ -13,6 +13,7 @@
   "host_permissions": [
     "*://arxiv.org/*",
     "*://*.arxiv.org/*",
+    "file:///*",
     "https://api.openai.com/*",
     "https://api.anthropic.com/*",
     "https://generativelanguage.googleapis.com/*"

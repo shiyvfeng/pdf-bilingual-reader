@@ -12,6 +12,7 @@ import { getSettings, saveSettings, resolveModel } from "./config.js";
 import { translateText } from "./translate.js";
 import { renderMarkdown } from "./markdown.js";
 import { detectRegions, buildMarkedText, MARKER_RE } from "./figures.js";
+import { accessTarget } from "./source-access.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("lib/pdf.worker.mjs");
 const CMAP_URL = chrome.runtime.getURL("lib/cmaps/");
@@ -59,22 +60,56 @@ function hideBanner() {
   bannerEl.className = "banner hidden";
 }
 
-// We can fetch a cross-origin PDF only with host access to its origin. arXiv and
-// the provider API hosts ship as manifest permissions; any other origin (a manual
-// open, or a direct nav to viewer.html) needs a one-time runtime grant. Granting
-// requires a user gesture, so when it's missing we surface an "authorize" button
-// in the banner instead of letting the fetch fail with an opaque CORS error.
-function originPattern(url) {
-  const u = new URL(url);
-  return `${u.protocol}//${u.hostname}/*`;
-}
+// We can fetch a cross-origin PDF only with access to its source. HTTP(S) origins
+// can be granted at runtime. Local files use Chrome's separate, user-controlled
+// "Allow access to file URLs" switch and must never go through permissions.request.
 async function ensureHostAccess(url) {
-  let pattern;
+  let target;
   try {
-    pattern = originPattern(url);
+    target = accessTarget(url);
   } catch {
     return true; // malformed URL — let the fetch below surface the real error
   }
+
+  if (target.kind === "file") {
+    try {
+      if (await chrome.extension.isAllowedFileSchemeAccess()) return true;
+    } catch (e) {
+      console.error("[pdf-bilingual] failed to check file URL access:", e);
+      showBanner("无法检查本地文件访问权限，请重新加载扩展后再试。", "error");
+      return false;
+    }
+
+    return new Promise((resolve) => {
+      bannerEl.className = "banner warn";
+      bannerEl.textContent =
+        "这是本地 PDF。请在 chrome://extensions → 本扩展「详情」中开启「允许访问文件网址」，然后点击：";
+      const btn = document.createElement("button");
+      btn.className = "mini";
+      btn.style.marginLeft = "8px";
+      btn.textContent = "已开启，重试";
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          if (await chrome.extension.isAllowedFileSchemeAccess()) {
+            hideBanner();
+            resolve(true);
+          } else {
+            btn.textContent = "仍未开启，点击重试";
+            btn.disabled = false;
+          }
+        } catch (e) {
+          console.error("[pdf-bilingual] failed to recheck file URL access:", e);
+          showBanner("无法检查本地文件访问权限，请重新加载扩展后再试。", "error");
+          resolve(false);
+        }
+      });
+      bannerEl.appendChild(btn);
+    });
+  }
+
+  if (target.kind !== "host") return true;
+  const pattern = target.pattern;
   if (await chrome.permissions.contains({ origins: [pattern] })) return true;
   return new Promise((resolve) => {
     bannerEl.className = "banner warn";
@@ -84,12 +119,18 @@ async function ensureHostAccess(url) {
     btn.style.marginLeft = "8px";
     btn.textContent = "授权并加载";
     btn.addEventListener("click", async () => {
-      const granted = await chrome.permissions.request({ origins: [pattern] });
-      if (granted) {
-        hideBanner();
-        resolve(true);
-      } else {
-        showBanner("未授权，无法读取该 PDF。可在扩展「设置 → PDF 接管」里开启「所有 PDF」。", "error");
+      try {
+        const granted = await chrome.permissions.request({ origins: [pattern] });
+        if (granted) {
+          hideBanner();
+          resolve(true);
+        } else {
+          showBanner("未授权，无法读取该 PDF。可在扩展「设置 → PDF 接管」里开启「所有 PDF」。", "error");
+          resolve(false);
+        }
+      } catch (e) {
+        console.error("[pdf-bilingual] host permission request failed:", e);
+        showBanner("授权请求失败，请重新加载扩展后再试。", "error");
         resolve(false);
       }
     });
