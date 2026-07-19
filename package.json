@@ -1,14 +1,17 @@
 {
-  "name": "pdf-bilingual-reader",
+  "name": "pdf-sui-shou-yi",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "浏览器内 PDF 双语对照阅读器 (Chrome MV3, BYO LLM key)",
+  "description": "PDF随手译：浏览器内 PDF 双语对照阅读器 (Chrome MV3, BYO LLM key)",
   "scripts": {
     "icons": "node scripts/generate-icons.mjs",
     "test": "node --test"
   },
   "dependencies": {
     "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^0.1.100"
   }
 }
