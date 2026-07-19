@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "PDF 双语对照阅读器",
+  "name": "PDF随手译",
   "version": "0.1.0",
-  "description": "打开 arXiv / 在线 PDF 链接，直接在浏览器内左右对照阅读原文与 LLM 译文。自带 API key，不经过任何第三方服务器。",
+  "description": "PDF随手译：打开 arXiv / 在线 PDF 链接，直接在浏览器内左右对照阅读原文与 LLM 译文。自带 API key，不经过任何第三方服务器。",
   "permissions": [
     "declarativeNetRequest",
     "scripting",
@@ -31,7 +31,7 @@
     }
   ],
   "action": {
-    "default_title": "PDF 双语对照阅读器",
+    "default_title": "PDF随手译",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -49,7 +49,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["viewer.html"],
+      "resources": ["viewer.html", "icons/icon48.png"],
       "matches": ["<all_urls>"]
     }
   ]

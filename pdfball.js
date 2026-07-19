@@ -9,7 +9,7 @@
 // complementary. See the handoff "no injectable DOM" correction in CLAUDE.md.
 
 window.PdfBilingualBall?.mount({
-  title: "用双语对照打开（右键：关闭悬浮球）",
+  title: "用 PDF随手译打开（右键：关闭悬浮球）",
   onActivate: () => {
     location.href = chrome.runtime.getURL(`viewer.html?file=${encodeURIComponent(location.href)}`);
   },
