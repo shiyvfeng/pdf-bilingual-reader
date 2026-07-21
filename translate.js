@@ -117,6 +117,7 @@ async function callGemini(text, settings) {
 
 export async function translateText(text, settings) {
   if (!settings.apiKey) throw new Error("NO_API_KEY");
+  if (!resolveModel(settings)) throw new Error("NO_MODEL");
   switch (settings.provider) {
     case "anthropic":
       return callAnthropic(text, settings);

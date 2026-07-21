@@ -1,82 +1,182 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>设置 · PDF随手译</title>
     <link rel="stylesheet" href="options.css" />
   </head>
   <body>
-    <main class="wrap">
-      <h1>PDF随手译 · 设置</h1>
-      <p class="hint">
-        所有翻译请求都<strong>直接从你的浏览器</strong>发往你填写的接口，使用<strong>你自己的 API
-        key</strong>。本扩展不内置任何 key、不经过任何第三方服务器。
-      </p>
-      <form id="form">
-        <label>
-          翻译服务商
-          <select id="provider">
-            <option value="openai">OpenAI 兼容（OpenAI / 代理 / 本地）</option>
-            <option value="anthropic">Anthropic（Claude）</option>
-            <option value="gemini">Google Gemini</option>
-          </select>
-        </label>
-
-        <label>
-          API Key
-          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-..." />
-        </label>
-
-        <label>
-          接口地址 Base URL <span class="muted" id="baseUrlHint"></span>
-          <input id="baseUrl" type="text" placeholder="留空使用默认" />
-        </label>
-
-        <label>
-          模型 <span class="muted" id="modelHint"></span>
-          <input id="model" type="text" placeholder="留空使用默认" />
-        </label>
-
-        <div class="row">
-          <label>目标语言<input id="targetLang" type="text" placeholder="中文" /></label>
-          <label>源语言<input id="sourceLang" type="text" placeholder="auto" /></label>
-          <label>并发数<input id="concurrency" type="number" min="1" max="8" step="1" /></label>
+    <main class="settings-shell">
+      <header class="page-header">
+        <div class="brand-lockup">
+          <img class="brand-mark" src="icons/icon48.png" alt="" width="44" height="44" />
+          <div>
+            <p class="eyebrow">PDF随手译</p>
+            <h1>设置</h1>
+          </div>
         </div>
+        <p class="page-intro">连接你的翻译服务，并按自己的阅读习惯调整 PDF 打开方式。</p>
+        <p class="privacy-note">
+          API Key 仅保存在本机。翻译请求由浏览器直接发往你填写的接口，不经过第三方服务器。
+        </p>
+      </header>
 
-        <label class="check">
-          <input id="autoTranslate" type="checkbox" /> 打开 PDF 后，滚动到的页面自动翻译
-        </label>
+      <form id="form">
+        <section class="settings-card" aria-labelledby="service-title">
+          <div class="section-heading">
+            <div>
+              <h2 id="service-title">连接翻译服务</h2>
+            </div>
+            <p>这几项决定翻译请求发到哪里。</p>
+          </div>
 
-        <label class="check">
-          <input id="embedFigures" type="checkbox" /> 在译文中嵌入原文的图片 / 表格截图（实验性）
-        </label>
+          <div class="form-grid">
+            <label class="field field-wide" for="provider">
+              <span class="field-label">翻译服务商</span>
+              <select id="provider">
+                <option value="openai">OpenAI 兼容（OpenAI / 代理 / 本地）</option>
+                <option value="anthropic">Anthropic（Claude）</option>
+                <option value="gemini">Google Gemini</option>
+              </select>
+            </label>
 
-        <fieldset class="group">
-          <legend>PDF 接管</legend>
-          <label class="check">
-            <input id="pdfBall" type="checkbox" /> 在 PDF 页显示悬浮球（点一下进对照阅读；右键可关闭）
-          </label>
-          <label class="check">
-            <input id="autoIntercept" type="checkbox" /> 自动接管 PDF 链接（点链接直接进对照阅读）
-          </label>
-          <label>
-            范围（同时决定悬浮球出现的页面 与 自动接管的链接）
-            <select id="interceptScope">
-              <option value="arxiv">仅 arXiv 链接</option>
-              <option value="all">所有 PDF 链接（以 .pdf 结尾的网址）</option>
-            </select>
-          </label>
-          <p class="subhint">
-            悬浮球与自动接管都按此范围生效。自动接管关闭时不拦截任何链接，点 PDF 仍走 Chrome
-            原生阅读器、靠悬浮球或工具栏进入对照阅读。选「所有 PDF 链接」需授权访问所有网站，保存时会询问。
-          </p>
-        </fieldset>
+            <div class="field">
+              <label class="field-label" for="apiKey">
+                API Key <span class="required-mark">必填</span>
+              </label>
+              <span class="secret-control">
+                <input
+                  id="apiKey"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="粘贴你的 API Key"
+                  required
+                />
+                <button type="button" id="toggleKey" class="input-action" aria-pressed="false">
+                  显示
+                </button>
+              </span>
+              <span class="field-help">不会随扩展发布或上传到我们的服务器。</span>
+            </div>
 
-        <div class="actions">
-          <button type="submit" id="save">保存</button>
-          <button type="button" id="test">测试连接</button>
-          <button type="button" id="clear" class="ghost">清除翻译缓存</button>
-          <span id="status" class="status"></span>
+            <label class="field" for="model">
+              <span class="field-label">模型 <span class="required-mark">必填</span></span>
+              <input
+                id="model"
+                type="text"
+                autocomplete="off"
+                placeholder="请输入接口支持的模型名称"
+                required
+              />
+              <span class="field-help">扩展不再预设模型，请填写接口实际支持的模型 ID。</span>
+            </label>
+
+            <label class="field field-wide" for="baseUrl">
+              <span class="field-label">接口地址 Base URL <span class="optional-mark">选填</span></span>
+              <input id="baseUrl" type="url" placeholder="留空使用服务商默认地址" />
+              <span class="field-help" id="baseUrlHint"></span>
+            </label>
+          </div>
+
+          <div class="inline-actions">
+            <button type="button" id="test" class="button secondary">测试连接</button>
+            <span>使用当前填写的内容发送一条短测试请求，无需先保存。</span>
+          </div>
+        </section>
+
+        <section class="settings-card" aria-labelledby="translation-title">
+          <div class="section-heading">
+            <div>
+              <h2 id="translation-title">控制译文与处理速度</h2>
+            </div>
+          </div>
+
+          <div class="compact-grid">
+            <label class="field" for="targetLang">
+              <span class="field-label">目标语言</span>
+              <input id="targetLang" type="text" placeholder="中文" />
+            </label>
+            <label class="field" for="sourceLang">
+              <span class="field-label">源语言</span>
+              <input id="sourceLang" type="text" placeholder="auto" />
+            </label>
+            <label class="field" for="concurrency">
+              <span class="field-label">并发数</span>
+              <input id="concurrency" type="number" min="1" max="8" step="1" />
+            </label>
+          </div>
+
+          <div class="option-list">
+            <label class="option-row" for="autoTranslate">
+              <span>
+                <span class="option-title">滚动时自动翻译</span>
+                <span class="option-description">只翻译接近当前视野的页面，减少无效请求。</span>
+              </span>
+              <input id="autoTranslate" type="checkbox" />
+            </label>
+
+            <label class="option-row" for="embedFigures">
+              <span>
+                <span class="option-title">嵌入原文图片与表格 <span class="badge">实验性</span></span>
+                <span class="option-description">在译文相应位置插入从原页裁出的图片或表格。</span>
+              </span>
+              <input id="embedFigures" type="checkbox" />
+            </label>
+          </div>
+        </section>
+
+        <section class="settings-card" aria-labelledby="pdf-title">
+          <div class="section-heading">
+            <div>
+              <h2 id="pdf-title">选择如何进入对照阅读</h2>
+            </div>
+          </div>
+
+          <div class="option-list">
+            <label class="option-row" for="pdfBall">
+              <span>
+                <span class="option-title">显示悬浮球</span>
+                <span class="option-description">在 PDF 页面点一下即可进入对照阅读，右键可临时关闭。</span>
+              </span>
+              <input id="pdfBall" type="checkbox" />
+            </label>
+
+            <label class="option-row" for="autoIntercept">
+              <span>
+                <span class="option-title">自动接管 PDF 链接</span>
+                <span class="option-description">点击匹配的 PDF 链接时，直接打开对照阅读页。</span>
+              </span>
+              <input id="autoIntercept" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="scope-panel" id="scopePanel">
+            <label class="field" for="interceptScope">
+              <span class="field-label">生效范围</span>
+              <select id="interceptScope">
+                <option value="arxiv">仅 arXiv PDF</option>
+                <option value="all">所有以 .pdf 结尾的网页链接</option>
+              </select>
+            </label>
+            <p class="scope-help" id="scopeHelp"></p>
+            <p class="permission-note" id="permissionNote" hidden>
+              选择所有 PDF 后，保存时 Chrome 会请求“访问所有网站”权限；拒绝后将自动退回仅 arXiv。
+            </p>
+          </div>
+        </section>
+
+        <section class="utility-card" aria-labelledby="cache-title">
+          <div>
+            <h2 id="cache-title">本地翻译缓存</h2>
+            <p>清除后，已经翻译过的页面需要重新请求翻译。</p>
+          </div>
+          <button type="button" id="clear" class="button quiet">清除缓存</button>
+        </section>
+
+        <div class="form-actions">
+          <span id="status" class="status" role="status" aria-live="polite"></span>
+          <button type="submit" id="save" class="button primary">保存设置</button>
         </div>
       </form>
     </main>

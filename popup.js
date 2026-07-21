@@ -1,4 +1,4 @@
-import { getSettings } from "./config.js";
+import { getSettings, resolveModel } from "./config.js";
 
 const el = (id) => document.getElementById(id);
 
@@ -47,11 +47,11 @@ el("settings").addEventListener("click", (e) => {
 (async () => {
   const s = await getSettings();
   const ks = el("keyState");
-  if (s.apiKey) {
-    ks.textContent = `已配置 key · ${s.provider}`;
+  if (s.apiKey && resolveModel(s)) {
+    ks.textContent = `翻译服务已配置 · ${s.provider}`;
     ks.className = "ok";
   } else {
-    ks.textContent = "⚠ 未配置 key";
+    ks.textContent = "翻译服务未配置完整";
     ks.className = "warn";
   }
 })();

@@ -28,6 +28,7 @@ const statusEl = $("#status");
 const metaEl = $("#doc-meta");
 const titleEl = $("#doc-title");
 const bannerEl = $("#banner");
+const loadingEl = $("#pdf-loading");
 const autoToggle = $("#auto-toggle");
 
 let settings;
@@ -58,6 +59,9 @@ function showBanner(msg, kind = "warn") {
 }
 function hideBanner() {
   bannerEl.className = "banner hidden";
+}
+function finishPdfLoading() {
+  loadingEl.hidden = true;
 }
 
 // We can fetch a cross-origin PDF only with access to its source. HTTP(S) origins
@@ -401,10 +405,14 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
       return;
     }
 
-    // Prose needs the API; surface the key notice only now (a key isn't needed
-    // for the figures-only case above). st.done stays false so it retries.
+    // Prose needs the API; surface missing connection settings only now (they
+    // aren't needed for the figures-only case above). st.done stays false so it retries.
     if (!settings.apiKey) {
       setTransState(st, "error", "未配置 API key —— 点右上角“设置”填入后即可翻译。");
+      return;
+    }
+    if (!resolveModel(settings)) {
+      setTransState(st, "error", "未配置模型 —— 点右上角“设置”填写模型 ID 后即可翻译。");
       return;
     }
 
@@ -436,7 +444,11 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
     setTransState(
       st,
       "error",
-      msg === "NO_API_KEY" ? "未配置 API key" : `翻译失败：${msg.slice(0, 400)}`
+      msg === "NO_API_KEY"
+        ? "未配置 API key"
+        : msg === "NO_MODEL"
+          ? "未配置模型"
+          : `翻译失败：${msg.slice(0, 400)}`
     );
   } finally {
     st.translating = false;
@@ -598,6 +610,7 @@ async function init() {
 
   fileUrl = getFileParam();
   if (!fileUrl) {
+    finishPdfLoading();
     showBanner("缺少 file 参数，无法确定要打开哪个 PDF。", "error");
     return;
   }
@@ -620,10 +633,16 @@ async function init() {
 
   // Gate the fetch on host access first; ensureHostAccess shows its own authorize
   // UI in the banner. Done before the api-key notice so that notice isn't clobbered.
-  if (!(await ensureHostAccess(fileUrl))) return;
+  if (!(await ensureHostAccess(fileUrl))) {
+    finishPdfLoading();
+    return;
+  }
 
-  if (!settings.apiKey) {
-    showBanner("尚未配置 API key —— 点击右上角“设置”填入你的 key 后即可开始翻译。", "warn");
+  if (!settings.apiKey || !resolveModel(settings)) {
+    showBanner(
+      "翻译服务尚未配置完成 —— 点击右上角“设置”填写 API Key 和模型后即可开始翻译。",
+      "warn"
+    );
   }
 
   let buf;
@@ -632,6 +651,7 @@ async function init() {
     if (!res.ok) throw new Error(`下载 PDF 失败 ${res.status}`);
     buf = await res.arrayBuffer();
   } catch (e) {
+    finishPdfLoading();
     showBanner(`无法获取 PDF：${String(e?.message || e)}`, "error");
     return;
   }
@@ -644,6 +664,7 @@ async function init() {
       standardFontDataUrl: FONT_URL,
     }).promise;
   } catch (e) {
+    finishPdfLoading();
     showBanner(`PDF 解析失败：${String(e?.message || e)}`, "error");
     return;
   }
@@ -653,7 +674,12 @@ async function init() {
     makeRow(i);
     io.observe(pageState[i].row);
   }
+  finishPdfLoading();
   updateStatus();
 }
 
-init();
+init().catch((error) => {
+  finishPdfLoading();
+  console.error("[pdf-bilingual] failed to initialize viewer:", error);
+  showBanner(`读取 PDF 失败：${String(error?.message || error)}`, "error");
+});

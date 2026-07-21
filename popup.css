@@ -2,8 +2,9 @@
   --ink: #1f2328;
   --muted: #6b7280;
   --line: #d1d5db;
-  --accent: #2563eb;
-  --accent-weak: #eef2ff;
+  --accent: #3a5a7d;
+  --accent-hover: #304b69;
+  --accent-weak: #edf1f5;
   --warn: #9a3412;
   --ok: #047857;
 }
@@ -34,7 +35,8 @@ button {
   color: #fff;
 }
 .primary:hover {
-  filter: brightness(1.05);
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
 }
 .or {
   text-align: center;

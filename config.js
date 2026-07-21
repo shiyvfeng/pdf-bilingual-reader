@@ -6,7 +6,7 @@ export const DEFAULTS = {
   provider: "openai", // "openai" | "anthropic" | "gemini"
   apiKey: "",
   baseUrl: "", // optional override; falls back to per-provider default
-  model: "", // optional override; falls back to per-provider default
+  model: "", // user-supplied model ID; the extension intentionally has no default model
   targetLang: "中文",
   sourceLang: "auto",
   autoTranslate: true, // translate pages as they scroll into view
@@ -28,15 +28,12 @@ export const DEFAULTS = {
 export const PROVIDER_DEFAULTS = {
   openai: {
     baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
   },
   anthropic: {
     baseUrl: "https://api.anthropic.com/v1",
-    model: "claude-haiku-4-5-20251001",
   },
   gemini: {
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    model: "gemini-2.0-flash",
   },
 };
 
@@ -55,5 +52,5 @@ export function resolveBaseUrl(s) {
 }
 
 export function resolveModel(s) {
-  return s.model || PROVIDER_DEFAULTS[s.provider]?.model || "";
+  return typeof s.model === "string" ? s.model.trim() : "";
 }

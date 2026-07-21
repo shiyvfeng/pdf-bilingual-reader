@@ -22,7 +22,12 @@
       </div>
     </header>
     <div id="banner" class="banner hidden"></div>
-    <main id="pages"></main>
+    <main id="pages">
+      <div id="pdf-loading" class="pdf-loading" role="status" aria-live="polite">
+        <span class="pdf-loading-spinner" aria-hidden="true"></span>
+        <span>正在读取 PDF</span>
+      </div>
+    </main>
     <script src="ball-ui.js"></script>
     <script type="module" src="viewer.js"></script>
   </body>
