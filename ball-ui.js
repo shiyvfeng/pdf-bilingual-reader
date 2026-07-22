@@ -18,17 +18,14 @@
   const MENU_ID = BALL_ID + "__menu__";
   const POS_KEY = "pdfBallPos"; // vertical position as a 0..1 ratio of viewport height
   const SIZE = 44;
-  // The docked/hover shape is a left-rounded "pill" pinned FLUSH to the right edge
-  // (right:0), so its hit area always reaches the edge — there's no gap between the
-  // shape and the border to fall into, which is what caused the hover flicker (the
-  // cursor in a gap was over the shape → slide out → no longer over it → dock → …).
-  // It morphs into a round ball only while being dragged. (On native PDF pages
-  // mousemove over the plugin never reaches the document, so a fixed proximity zone
-  // isn't an option — the element's own enter/leave is all we have, hence "fill the
-  // right side solid" rather than "leave a gap".)
-  const RADIUS = SIZE / 2; // fully rounds the pill's left end / the dragged ball
-  const PILL_REST_W = 32; // tab width at rest (semi-transparent)
-  const PILL_HOVER_W = 50; // widens leftward on hover; right edge stays flush
+  const RADIUS = SIZE / 2;
+  const BORDER = "1px solid rgba(39, 49, 61, .14)";
+  const EDGE_BACKING_BORDER = "1px solid transparent";
+  // Keep the same 44px footprint and centred icon in every state. At rest the circle
+  // sits partly beyond the viewport, leaving 23px visible (just over half). Hover
+  // restores the flat right-side backing so the hit area stays solid all the way to
+  // the page edge, including the two corners that otherwise cause enter/leave jitter.
+  const REST_OFFSET_X = 21;
   const REST_OPACITY = "0.58";
   const INTERACTIVE_OPACITY = "0.96";
   const LONG_PRESS_MS = 200;
@@ -65,20 +62,20 @@
       display: "block",
       pointerEvents: "none",
       opacity: "0.78",
-      transition: "width .16s ease, height .16s ease, opacity .16s ease, transform .12s ease",
+      transition: "opacity .16s ease",
     });
     ball.appendChild(icon);
 
     Object.assign(ball.style, {
       position: "fixed",
       right: "0px",
-      width: `${PILL_REST_W}px`,
+      width: `${SIZE}px`,
       height: `${SIZE}px`,
-      borderRadius: `${RADIUS}px 0 0 ${RADIUS}px`,
+      borderRadius: "50%",
       boxSizing: "border-box",
       background: "rgba(250, 248, 243, .92)",
-      border: "1px solid rgba(39, 49, 61, .14)",
-      borderRight: "0",
+      border: BORDER,
+      borderRight: BORDER,
       color: "#334155",
       zIndex: "2147483647",
       display: "flex",
@@ -91,10 +88,11 @@
       overflow: "hidden",
       userSelect: "none",
       opacity: REST_OPACITY,
+      transform: `translateX(${REST_OFFSET_X}px)`,
       touchAction: "none",
       outline: "none",
       transition:
-        "width .16s ease, opacity .16s ease, top .18s ease, border-radius .16s ease, transform .12s ease, box-shadow .16s ease",
+        "opacity .16s ease, top .18s ease, border-radius .16s ease, transform .16s ease, box-shadow .16s ease",
     });
 
     const topFor = (ratio) => {
@@ -109,36 +107,30 @@
     let hovering = false;
     let focused = false;
     let dragging = false;
-    // Pinned pill (rest / hover) vs. the round ball shown while dragging.
-    const setPill = (w, opacity, iconSize, iconOpacity) => {
+    const setDocked = (offsetX, opacity, iconOpacity, hasEdgeBacking) => {
       ball.style.left = "auto";
       ball.style.right = "0px";
-      ball.style.width = `${w}px`;
-      ball.style.borderRadius = `${RADIUS}px 0 0 ${RADIUS}px`;
-      ball.style.borderRight = "0";
+      ball.style.borderRadius = hasEdgeBacking ? `${RADIUS}px 0 0 ${RADIUS}px` : "50%";
+      // Keep a transparent 1px border so flex centring remains geometrically exact;
+      // the background still paints beneath it and the square edge stays hittable.
+      ball.style.borderRight = hasEdgeBacking ? EDGE_BACKING_BORDER : BORDER;
       ball.style.opacity = opacity;
-      ball.style.transform = "";
+      ball.style.transform = offsetX ? `translateX(${offsetX}px)` : "";
       ball.style.boxShadow =
         opacity === REST_OPACITY
           ? "0 3px 14px rgba(31, 35, 40, .14), inset 0 1px 0 rgba(255, 255, 255, .72)"
           : "0 5px 18px rgba(31, 35, 40, .18), inset 0 1px 0 rgba(255, 255, 255, .82)";
-      icon.style.width = `${iconSize}px`;
-      icon.style.height = `${iconSize}px`;
       icon.style.opacity = iconOpacity;
-      icon.style.transform = "";
     };
-    const dock = () => setPill(PILL_REST_W, REST_OPACITY, 26, "0.78");
-    const slideOut = () => setPill(PILL_HOVER_W, INTERACTIVE_OPACITY, 30, "1");
+    const dock = () => setDocked(REST_OFFSET_X, REST_OPACITY, "0.78", false);
+    const slideOut = () => setDocked(0, INTERACTIVE_OPACITY, "1", true);
     const becomeBall = () => {
-      ball.style.width = `${SIZE}px`;
       ball.style.borderRadius = "50%";
-      ball.style.borderRight = "1px solid rgba(39, 49, 61, .14)";
+      ball.style.borderRight = BORDER;
       ball.style.opacity = INTERACTIVE_OPACITY;
       ball.style.transform = "";
       ball.style.boxShadow =
         "0 8px 24px rgba(31, 35, 40, .22), inset 0 1px 0 rgba(255, 255, 255, .86)";
-      icon.style.width = "30px";
-      icon.style.height = "30px";
       icon.style.opacity = "1";
     };
 
@@ -223,7 +215,7 @@
         const rect = ball.getBoundingClientRect();
         posRatio = Math.max(0, Math.min(1, (rect.top + SIZE / 2) / window.innerHeight));
         ball.style.transition =
-          "width .16s ease, opacity .16s ease, top .18s ease, border-radius .16s ease, transform .12s ease, box-shadow .16s ease";
+          "opacity .16s ease, top .18s ease, border-radius .16s ease, transform .16s ease, box-shadow .16s ease";
         applyTop();
         if (hovering || focused) slideOut();
         else dock();
