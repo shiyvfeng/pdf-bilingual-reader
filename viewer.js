@@ -12,6 +12,8 @@ import { getSettings, saveSettings, resolveModel } from "./config.js";
 import { translateText } from "./translate.js";
 import { renderMarkdown } from "./markdown.js";
 import { detectRegions, buildMarkedText, MARKER_RE } from "./figures.js";
+import { orderTextItems } from "./reading-order.js";
+import { assessTranslationCompleteness } from "./translation-quality.js";
 import { accessTarget } from "./source-access.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("lib/pdf.worker.mjs");
@@ -25,6 +27,9 @@ const FIG_SCALE = 2;
 // sent to translation. This prevents stale screenshot-heavy translations from
 // surviving an extension reload in chrome.storage.local.
 const FIGURE_ANALYSIS_VERSION = 2;
+// Reading-order changes alter every translated page, including the text-only
+// mode, so they need a cache version independent of figure embedding.
+const READING_ORDER_VERSION = 1;
 
 const $ = (sel) => document.querySelector(sel);
 const pagesEl = $("#pages");
@@ -168,10 +173,11 @@ function updateStatus() {
 // ----- translation cache -----
 
 function cacheKey(page) {
-  // The figure-embedding mode changes the translated text itself (markers in,
-  // figure/table text out), so it's part of the key — toggling it re-translates.
+  // Both geometric reading order and figure embedding change the translation
+  // input, so stale pages from either analysis must not survive an extension reload.
   const fig = settings.embedFigures ? `fig-v${FIGURE_ANALYSIS_VERSION}` : "txt";
-  return `tr:${fileUrl}::${page}::${settings.provider}::${resolveModel(settings)}::${settings.targetLang}::${fig}`;
+  const analysis = `ro-v${READING_ORDER_VERSION}+${fig}`;
+  return `tr:${fileUrl}::${page}::${settings.provider}::${resolveModel(settings)}::${settings.targetLang}::${analysis}`;
 }
 async function cacheGet(page) {
   const k = cacheKey(page);
@@ -180,6 +186,29 @@ async function cacheGet(page) {
 }
 async function cacheSet(page, md) {
   await chrome.storage.local.set({ [cacheKey(page)]: md });
+}
+async function cacheDelete(page) {
+  await chrome.storage.local.remove(cacheKey(page));
+}
+
+async function requestCompleteTranslation(markedText, { strictCompleteness = false } = {}) {
+  let md = await translateText(markedText, settings, { strictCompleteness });
+  let quality = assessTranslationCompleteness(markedText, md);
+
+  // A normal request gets one stricter retry. If an invalid cached result was
+  // already found, the first request is strict, so we still make at most one
+  // paid API call during that recovery path.
+  if (!quality.complete && !strictCompleteness) {
+    console.warn("[pdf-bilingual] incomplete translation; retrying once", quality);
+    md = await translateText(markedText, settings, { strictCompleteness: true });
+    quality = assessTranslationCompleteness(markedText, md);
+  }
+
+  if (!quality.complete) {
+    console.warn("[pdf-bilingual] rejected incomplete translation", quality);
+    throw new Error("INCOMPLETE_TRANSLATION");
+  }
+  return md;
 }
 
 // ----- concurrency gate (limits simultaneous API calls) -----
@@ -256,24 +285,37 @@ async function rawGraphics(page) {
   return { images, paths };
 }
 
-// Per-page analysis: detected figure/table regions + the translation input text
-// (figure/table text removed, {{FIGURE_n}} placeholders inserted). Memoized.
+// Per-page analysis: detected figure/table regions, geometry-corrected reading
+// order, then translation input with region text removed and markers inserted.
+// Memoized so rendering, translation, and export share exactly the same layout.
 async function ensureAnalysis(idx) {
   const st = pageState[idx];
   if (st.analysis) return st.analysis;
   const page = await pdfDoc.getPage(idx + 1);
   const items = await extractTextItems(page);
   let regions = [];
+  let layoutRegions = regions;
   if (settings.embedFigures) {
     try {
       const { images, paths } = await rawGraphics(page);
       regions = detectRegions({ images, paths, textItems: items, pageView: page.view });
+      layoutRegions = regions;
     } catch (e) {
       console.warn("figure detect failed on page", idx + 1, e);
     }
+  } else {
+    // Even when crops are disabled, exclude confidently detected text tables
+    // from column voting. Their aligned cells can otherwise masquerade as a
+    // three-column article; the table text itself remains untouched below.
+    try {
+      layoutRegions = detectRegions({ textItems: items, pageView: page.view });
+    } catch (e) {
+      console.warn("text-table layout detect failed on page", idx + 1, e);
+    }
   }
-  const markedText = buildMarkedText(items, regions, page.pageNumber);
-  st.analysis = { regions, markedText };
+  const { items: orderedItems, ...layout } = orderTextItems(items, page.view, layoutRegions);
+  const markedText = buildMarkedText(orderedItems, regions, page.pageNumber);
+  st.analysis = { regions, markedText, layout };
   return st.analysis;
 }
 
@@ -421,6 +463,16 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
     }
 
     let md = force ? null : await cacheGet(idx + 1);
+    let strictCompleteness = false;
+    if (md != null) {
+      const quality = assessTranslationCompleteness(markedText, md);
+      if (!quality.complete) {
+        console.warn("[pdf-bilingual] discarding incomplete cached translation", quality);
+        await cacheDelete(idx + 1);
+        md = null;
+        strictCompleteness = true;
+      }
+    }
     if (md == null) {
       await acquire();
       try {
@@ -432,7 +484,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
           setTransState(st, "loading", "尚未翻译");
           return;
         }
-        md = await translateText(markedText, settings);
+        md = await requestCompleteTranslation(markedText, { strictCompleteness });
       } finally {
         release();
       }
@@ -452,6 +504,8 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
         ? "未配置 API key"
         : msg === "NO_MODEL"
           ? "未配置模型"
+          : msg === "INCOMPLETE_TRANSLATION"
+            ? "翻译结果不完整：模型返回内容缺少本页正文，已拒绝缓存。请点“重译”或更换模型。"
           : `翻译失败：${msg.slice(0, 400)}`
     );
   } finally {

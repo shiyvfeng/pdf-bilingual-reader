@@ -4,6 +4,8 @@
 
 - Chrome 扩展（Manifest V3），自带 viewer 页面
 - 左 = pdf.js 渲染的原文，右 = LLM 翻译的可重排译文，按页对齐
+- 常见双栏 / 三栏页面会先按几何栏位重建阅读顺序，再送翻译
+- 正文页若模型只返回图占位符或极少内容，会拒绝该结果并自动严格重试一次
 - **自带 API key**（BYO key）：翻译请求从你的浏览器直连你填的接口，不经过任何第三方服务器
 - 支持 OpenAI 兼容 / Anthropic / Gemini
 
@@ -48,6 +50,7 @@ arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html
                                               viewer.js: fetch PDF → pdf.js
                                                 ├─ 左：逐页渲染 canvas（懒加载）
                                                 └─ 右：getTextContent 抽文本
+                                                       → reading-order.js 检测栏间空白带并重排
                                                        → translate.js 直连 LLM
                                                        → markdown.js 渲染 → 缓存
 ```
@@ -63,6 +66,8 @@ arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html
 | `manifest.json` | MV3 清单：权限、重定向、viewer/options/popup 入口 |
 | `background.js` | service worker：按设置（opt-in）注册 PDF→viewer 的动态重定向规则 |
 | `viewer.html/.css/.js` | 对照阅读页：pdf.js 渲染 + 抽文本 + 翻译 + 懒加载 + 缓存 |
+| `reading-order.js` | 纯函数版多栏检测：持续栏间空白带、跨栏块分段、栏内自上而下排序 |
+| `translation-quality.js` | 翻译结果完整性守卫：拦截正文缺失的模型响应与旧缓存 |
 | `translate.js` | 三家 provider 的直连实现（OpenAI / Anthropic / Gemini） |
 | `markdown.js` | 极简 Markdown→HTML（数学公式暂以原文保留） |
 | `config.js` | 设置默认值 + storage 读写 |
@@ -79,7 +84,7 @@ arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html
 ## 已知限制（MVP）
 
 - **数学公式不渲染**：LaTeX 以原文文本形式保留（如 `$E=mc^2$`），尚未接 KaTeX。这是"公式能不能接受"这个核心问题的最大改进点。
-- **多栏阅读顺序**：靠 pdf.js 抽取顺序 + prompt 让模型重排，复杂双栏版面可能仍有错序。
+- **异常复杂的混合版面**：常见双栏 / 三栏、跨栏标题和宽图表已做几何重排；旋转文字、竖排、嵌套侧栏等低置信页会保留 pdf.js 原顺序，仍由 prompt 兜底。
 - **扫描件 / 纯图表页**：当前只走文本抽取，扫描页无文本会提示"无可提取文本"（视觉/VLM 路线尚未做）。
 - **拦截范围**：自动接管默认关闭，需在设置里开启；范围可选"仅 arXiv"或"所有 .pdf 链接"。declarativeNetRequest 只能按 URL 匹配，识别不了不以 `.pdf` 结尾、又非 arXiv 的 PDF（如某些期刊的动态链接）——这类用弹窗手动打开。
 - **登录墙后的期刊 PDF** 不在范围内。
@@ -88,7 +93,7 @@ arxiv.org/pdf/xxx  ──(declarativeNetRequest 重定向)──▶  viewer.html
 
 - [ ] KaTeX 渲染数学公式（§A 保真度的关键一环）
 - [ ] 视觉 / VLM 路线作为扫描件与排版无解时的 fallback（§A 混合）
-- [ ] 多栏版面检测与阅读顺序修复（§A / §D）
+- [x] 多栏版面检测与阅读顺序修复（§A / §D）
 - [ ] 流式"边翻边显示"（§E）
 - [ ] 可选自托管后端（BabelDOC / pdf2zh）作为高保真后端（§B）
 - [x] PDF 接管改 opt-in + 范围泛化到「所有 .pdf」（广域走 `optional_host_permissions` 运行时申请）

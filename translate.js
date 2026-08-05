@@ -5,12 +5,17 @@
 
 import { resolveBaseUrl, resolveModel } from "./config.js";
 
-function buildSystemPrompt(settings) {
+export function buildSystemPrompt(settings, { strictCompleteness = false } = {}) {
   const target = settings.targetLang || "中文";
   const src =
     settings.sourceLang && settings.sourceLang !== "auto"
       ? `from ${settings.sourceLang} `
       : "";
+  const completenessRetry = strictCompleteness
+    ? `A previous result for this same page was rejected because it omitted almost all prose. ` +
+      `This is a completeness retry: translate the entire supplied page from beginning to end, and verify that substantial ` +
+      `prose appears before responding. `
+    : "";
   return (
     `You are a professional academic translator. Translate the user's text ${src}into ${target}. ` +
     `The text is extracted from a single page of a scholarly PDF and may contain hard line breaks, ` +
@@ -34,18 +39,20 @@ function buildSystemPrompt(settings) {
     // the same reading position — the viewer swaps them back to images after translation.
     `If you see placeholder tokens of the exact form {{FIGURE_1}}, {{FIGURE_2}}, … keep each one verbatim on its own ` +
     `line at the same position in the text; never translate, renumber, merge, drop, or add such tokens. ` +
+    `Never summarize or omit the surrounding prose; a response consisting only of figure placeholders is invalid. ` +
     // References must stay searchable: transliterating an author name into the target
     // script produces wrong, unsearchable names.
     `For bibliography/reference entries (lines starting with "[n]"), keep author names, paper/venue titles, URLs, and ` +
     `identifiers verbatim in the source language — do not translate or transliterate them. ` +
     `Keep proper nouns (product, model, company, library, and person names) in their original form unless a widely ` +
     `established ${target} name exists, and render any given term consistently within the page. ` +
+    completenessRetry +
     `Preserve document structure using Markdown (headings, lists, bold run-in headings). ` +
     `Output ONLY the translation as clean Markdown — no preamble, no explanations, no surrounding code fences.`
   );
 }
 
-async function callOpenAI(text, settings) {
+async function callOpenAI(text, settings, options) {
   const url = `${resolveBaseUrl(settings)}/chat/completions`;
   const res = await fetch(url, {
     method: "POST",
@@ -57,7 +64,7 @@ async function callOpenAI(text, settings) {
       model: resolveModel(settings),
       temperature: 0.2,
       messages: [
-        { role: "system", content: buildSystemPrompt(settings) },
+        { role: "system", content: buildSystemPrompt(settings, options) },
         { role: "user", content: text },
       ],
     }),
@@ -67,7 +74,7 @@ async function callOpenAI(text, settings) {
   return (data.choices?.[0]?.message?.content || "").trim();
 }
 
-async function callAnthropic(text, settings) {
+async function callAnthropic(text, settings, options) {
   const url = `${resolveBaseUrl(settings)}/messages`;
   const res = await fetch(url, {
     method: "POST",
@@ -81,7 +88,7 @@ async function callAnthropic(text, settings) {
     body: JSON.stringify({
       model: resolveModel(settings),
       max_tokens: 8192,
-      system: buildSystemPrompt(settings),
+      system: buildSystemPrompt(settings, options),
       messages: [{ role: "user", content: text }],
     }),
   });
@@ -93,7 +100,7 @@ async function callAnthropic(text, settings) {
     .trim();
 }
 
-async function callGemini(text, settings) {
+async function callGemini(text, settings, options) {
   const model = resolveModel(settings);
   const url = `${resolveBaseUrl(settings)}/models/${model}:generateContent?key=${encodeURIComponent(
     settings.apiKey
@@ -102,7 +109,7 @@ async function callGemini(text, settings) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: buildSystemPrompt(settings) }] },
+      systemInstruction: { parts: [{ text: buildSystemPrompt(settings, options) }] },
       contents: [{ role: "user", parts: [{ text }] }],
       generationConfig: { temperature: 0.2 },
     }),
@@ -115,16 +122,16 @@ async function callGemini(text, settings) {
     .trim();
 }
 
-export async function translateText(text, settings) {
+export async function translateText(text, settings, options = {}) {
   if (!settings.apiKey) throw new Error("NO_API_KEY");
   if (!resolveModel(settings)) throw new Error("NO_MODEL");
   switch (settings.provider) {
     case "anthropic":
-      return callAnthropic(text, settings);
+      return callAnthropic(text, settings, options);
     case "gemini":
-      return callGemini(text, settings);
+      return callGemini(text, settings, options);
     case "openai":
     default:
-      return callOpenAI(text, settings);
+      return callOpenAI(text, settings, options);
   }
 }

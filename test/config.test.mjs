@@ -7,7 +7,7 @@ import {
   resolveBaseUrl,
   resolveModel,
 } from "../config.js";
-import { translateText } from "../translate.js";
+import { buildSystemPrompt, translateText } from "../translate.js";
 
 test("models are always user supplied instead of falling back per provider", () => {
   assert.equal(DEFAULTS.model, "");
@@ -33,4 +33,15 @@ test("translation rejects a missing model before making a request", async () => 
     translateText("Hello", { provider: "openai", apiKey: "test-key", model: "" }),
     /NO_MODEL/
   );
+});
+
+test("strict completeness retry explicitly forbids another marker-only response", () => {
+  const settings = { targetLang: "中文", sourceLang: "auto" };
+  const normal = buildSystemPrompt(settings);
+  const strict = buildSystemPrompt(settings, { strictCompleteness: true });
+
+  assert.match(normal, /response consisting only of figure placeholders is invalid/);
+  assert.doesNotMatch(normal, /previous result for this same page was rejected/);
+  assert.match(strict, /previous result for this same page was rejected/);
+  assert.match(strict, /translate the entire supplied page from beginning to end/);
 });
