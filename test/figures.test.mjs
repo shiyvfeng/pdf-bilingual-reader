@@ -41,3 +41,51 @@ test("borderless table growth stops when float rounding cannot expand its bounds
   assert.equal(regions[0].removeText, true);
   assert.equal(regions[0].box[1], 255.23400000000004);
 });
+
+test("table-of-contents dot leaders stay translatable text", () => {
+  const rows = [620, 600, 580].flatMap((y, row) => [
+    item(108, y, 118, String(row + 1)),
+    item(
+      130,
+      y,
+      480,
+      `Section ${row + 1} . . . . . . . . . . . . . . . . . . . . . . . .`
+    ),
+    item(500, y, 510, String(row + 4)),
+  ]);
+
+  const regions = detectRegions({
+    textItems: rows,
+    pageView: [0, 0, 612, 792],
+  });
+
+  assert.deepEqual(regions, []);
+});
+
+test("parallel two-column prose is not treated as a borderless table", () => {
+  const rows = [
+    // Two long text fragments plus a short continuation: geometrically this has
+    // three cells and two gaps, but semantically it is one line from each column.
+    item(54, 130, 292, "Agent Evaluation in Commerce and existing benchmark coverage"),
+    item(320, 130, 468, "terminal settlement at the final simulation step"),
+    item(500, 130, 558, "continues"),
+    // Nearby display-math rows share several x positions. Combined with the
+    // prose row above, the old detector found three strong columns and then
+    // expanded through the rest of the page.
+    item(54, 100, 292, "Customer-support workflows and negotiation remain observable"),
+    item(370, 100, 378, "J"),
+    item(420, 100, 428, "R"),
+    item(470, 100, 478, "T"),
+    item(54, 90, 292, "Merchant decisions must preserve long-term business coherence"),
+    item(370, 90, 378, "B"),
+    item(420, 90, 428, "D"),
+    item(470, 90, 478, "Q"),
+  ];
+
+  const regions = detectRegions({
+    textItems: rows,
+    pageView: [0, 0, 612, 792],
+  });
+
+  assert.deepEqual(regions, []);
+});

@@ -15,3 +15,13 @@ test("viewer shows an initial PDF loading state and clears it after initializati
   assert.match(source, /function finishPdfLoading\(\)/);
   assert.match(source, /finishPdfLoading\(\);\s*updateStatus\(\);/);
 });
+
+test("figure-analysis changes invalidate screenshot-heavy translation caches", async () => {
+  const source = await readFile(new URL("../viewer.js", import.meta.url), "utf8");
+
+  assert.match(source, /const FIGURE_ANALYSIS_VERSION = \d+;/);
+  assert.match(
+    source,
+    /settings\.embedFigures \? `fig-v\$\{FIGURE_ANALYSIS_VERSION\}` : "txt"/
+  );
+});

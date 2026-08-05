@@ -21,6 +21,10 @@ const { OPS, Util } = pdfjsLib;
 // Scale for the off-screen render we crop figures/tables out of. ~2× keeps a
 // half-page figure crisp without exploding memory (released right after crop).
 const FIG_SCALE = 2;
+// Bump whenever figure/table analysis changes in a way that affects the text
+// sent to translation. This prevents stale screenshot-heavy translations from
+// surviving an extension reload in chrome.storage.local.
+const FIGURE_ANALYSIS_VERSION = 2;
 
 const $ = (sel) => document.querySelector(sel);
 const pagesEl = $("#pages");
@@ -166,7 +170,7 @@ function updateStatus() {
 function cacheKey(page) {
   // The figure-embedding mode changes the translated text itself (markers in,
   // figure/table text out), so it's part of the key — toggling it re-translates.
-  const fig = settings.embedFigures ? "fig" : "txt";
+  const fig = settings.embedFigures ? `fig-v${FIGURE_ANALYSIS_VERSION}` : "txt";
   return `tr:${fileUrl}::${page}::${settings.provider}::${resolveModel(settings)}::${settings.targetLang}::${fig}`;
 }
 async function cacheGet(page) {

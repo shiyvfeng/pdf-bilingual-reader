@@ -43,6 +43,19 @@ const centerIn = (item, b, padX, padY) =>
   item.cy >= b[1] - padY &&
   item.cy <= b[3] + padY;
 
+// Long text fragments are usually prose lines, not compact table cells. Two of
+// them on the same baseline are especially characteristic of a two-column
+// paper: treating that baseline as a table row can make the table grow across
+// almost the whole page. Keep this deliberately simple and conservative.
+const isLongText = (item) => (item.str || "").trim().length >= 25;
+
+// A table of contents often has exactly the same geometry as a three-column
+// table (section number | dotted title | page number). Dot leaders are semantic
+// navigation, though, and should remain text so the translator can translate
+// the section titles.
+const hasDotLeader = (items) =>
+  items.some((item) => /(?:\.\s*){4,}/.test((item.str || "").trim()));
+
 // Top-left-origin fractions of the page, for cropping off the rendered canvas.
 function toFrac(box, view) {
   const [vx0, vy0, vx1, vy1] = view;
@@ -92,7 +105,12 @@ function detectTextTables(textItems, pageView) {
     let gaps = 0;
     for (let i = 1; i < r.items.length; i++)
       if (r.items[i].x0 - r.items[i - 1].x1 > colGap) gaps++;
-    r.col = r.items.length >= 3 && gaps >= 2;
+    r.longTextCount = r.items.filter(isLongText).length;
+    r.col =
+      r.items.length >= 3 &&
+      gaps >= 2 &&
+      r.longTextCount < 2 &&
+      !hasDotLeader(r.items);
   }
 
   const tables = [];
@@ -142,6 +160,10 @@ function detectTextTables(textItems, pageView) {
             if (r.y >= b[1] && r.y <= b[3]) continue;
             const near = (r.y > b[3] && r.y - b[3] < 2.5 * lh) || (r.y < b[1] && b[1] - r.y < 2.5 * lh);
             if (!near || r.items.length < 2) continue;
+            // Do not let a small equation/table-shaped seed absorb ordinary
+            // prose from both columns. This was able to turn an otherwise
+            // text-only page into one page-sized screenshot.
+            if (r.longTextCount >= 2) continue;
             const inX = r.items.every((it) => it.x0 >= b[0] - 0.015 * pw && it.x1 <= b[2] + 0.015 * pw);
             const widest = Math.max(...r.items.map((it) => it.x1 - it.x0));
             if (inX && widest < 0.55 * (b[2] - b[0])) {
