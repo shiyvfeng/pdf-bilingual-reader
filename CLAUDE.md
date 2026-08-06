@@ -22,8 +22,8 @@ PDF随手译，一款浏览器内 PDF 双语对照阅读器。背景与产品判
   - viewer 内：`viewer.js` 经 `<script src="ball-ui.js">`（classic，在 module 之前）拿到同一 global，`onActivate` → `location.href = fileUrl` **返回原文 PDF**。
   - **范围继承 `interceptScope`**：arxiv 是 manifest 静态 `content_scripts`；`all` 由 `background.js` 的 `syncContentScripts()` 用 `chrome.scripting.registerContentScripts`（id `pdfball-all`，match `*://*/*.pdf*`）动态注册，门槛 = 广域 optional 权限（与 `all` 接管共用那次授权）。需 manifest `scripting` 权限。
   - 开关 = `settings.pdfBall`（默认 `true`）。**和 autoIntercept 互补**：自动接管开着时 DNR 在原生页加载前就重定向了，球在原生页自然不出现。够不到 PDF 内容、只浮在外层 wrapper 文档上——见决策 #1 的易混淆注。
-- `translate.js`：OpenAI 兼容 / Anthropic（带 `anthropic-dangerous-direct-browser-access` 头）/ Gemini，三个小函数；请求体经 `reasoning.js` 注入各家原生思考参数，并把 viewer 的 `AbortSignal` 传给 fetch。系统提示词额外要求**原样保留 `{{FIGURE_n}}` 占位符**（独占一行、不译不改不删）且不得因此省略正文；完整性重试会附加更严格的逐页全译要求。
-- `reasoning.js`：思考强度单一事实源。默认偏好 `low`，保留 `off`；能力以 `provider + Base URL + model` 为键缓存。首次在设置页保存/测试时先查模型目录；已知模型用官方精确档位，未知模型才发极短兼容探测。DeepSeek V4 必须只暴露 `off/high/max`，因为接口会把 `low/medium` 映射为 `high`，不能把它伪装成真正低档。viewer 用“思考强度 + 滑杆 + 当前档位”表达，滑杆列和输出标签必须保持固定宽度，避免档位字数变化触发工具栏横向重排。
+- `translate.js`：OpenAI 兼容 / Anthropic（带 `anthropic-dangerous-direct-browser-access` 头）/ Gemini，按各家原生 SSE 协议流式返回；OpenAI/DeepSeek 读取 `delta.content` 并忽略 `reasoning_content`，Anthropic 只读取 `text_delta`，Gemini 使用 `streamGenerateContent?alt=sse`。少数忽略流式参数的兼容端点可回退完整 JSON。请求体经 `reasoning.js` 注入各家原生思考参数，并把 viewer 的 `AbortSignal` 传给 fetch。系统提示词额外要求**原样保留 `{{FIGURE_n}}` 占位符**（独占一行、不译不改不删）且不得因此省略正文；完整性重试会附加更严格的逐页全译要求。
+- `reasoning.js`：思考强度单一事实源。默认偏好 `low`，保留 `off`；能力以 `provider + Base URL + model` 为键缓存。首次在设置页保存/测试时先查模型目录；已知模型用官方精确档位，未知模型才发极短兼容探测。DeepSeek V4 必须只暴露 `off/high/max`，因为接口会把 `low/medium` 映射为 `high`，不能把它伪装成真正低档。viewer 用“思考强度 + 滑杆 + 当前档位”表达，滑杆列和输出标签必须保持固定宽度，避免档位字数变化触发工具栏横向重排；设置页和阅读页通过 `chrome.storage.onChanged` 双向同步同一模型的档位，在途请求继续使用启动时快照。
 - `config.js`：`DEFAULTS` + `PROVIDER_DEFAULTS` + storage 读写。`reasoningEffort` 默认 `low`（若不支持则归一到最低非关闭档）；`embedFigures`（默认 `true`）= 图/表裁图嵌入译文总开关，设置页可关。
 - `markdown.js`：极简 MD→HTML，**先 HTML 转义再解析**（所以块级语法里 `>` 要按 `&gt;` 匹配）。数学公式原样保留，未接 KaTeX。
 
@@ -54,7 +54,7 @@ npm run icons                          # 生成图标
 ### 速度提升待办
 
 1. ✅ **模型感知的思考强度控制**。默认优先低档且保留关闭档；设置页用下拉，viewer 用固定宽度的分段感滑杆和独立当前档位标签，切换时不改变工具栏布局。首次配置读取/探测并缓存模型档位；运行中锁定滑杆并允许 AbortController 停止；已有译文点击重新翻译先弹确认，可先导出。
-2. ⬜ **流式返回与边翻边显示**。当前仍等待完整 JSON 后统一渲染，首字延迟没有被隐藏。
+2. ✅ **流式返回与边翻边显示**。三家 provider 使用原生 SSE，阅读页以 80ms 节流预览累积 Markdown；完整响应仍需通过完整性守卫才正式渲染并缓存，重试会清空上一轮预览，中断/错误不缓存。
 3. ⬜ **细分处理状态**。把版面分析、并发排队和真实 API 请求拆开，避免当前 `translating` 把三者都显示成“翻译中”。
 
 1. ✅ **接管改 opt-in + PDF 范围泛化**（done）。auto-takeover 变设置开关（默认关）；范围 arxiv→「所有 .pdf」；广域用 optional 权限运行时申请，保持商店审核干净。涉及 `config.js`/`manifest.json`/`background.js`/`options.*`/`viewer.js`。
@@ -65,4 +65,4 @@ npm run icons                          # 生成图标
 5. **KaTeX 公式渲染**。`markdown.js` 已把 `$...$` 原样保留，只差接 KaTeX。handoff 列第一，但实测未进痛点，降到这。
 6. ✅ **多栏阅读顺序（handoff §A / §D）**。`reading-order.js` 已实现 2–3 栏检测、跨栏块分段、图表排除和低置信回退；排序在 `buildMarkedText()` 插图前完成，因此 viewer 和导出共用同一顺序。
 
-更远（handoff 的 🔓）：跨页上下文/术语表一致性 → 视觉/VLM fallback（扫描件）→ 流式渲染 → 可选自托管后端（BabelDOC 级保真）。上架那条线（跨浏览器、隐私说明、引导/无 key 态）等「要发布给别人」时再起。
+更远（handoff 的 🔓）：跨页上下文/术语表一致性 → 视觉/VLM fallback（扫描件）→ 可选自托管后端（BabelDOC 级保真）。上架那条线（跨浏览器、隐私说明、引导/无 key 态）等「要发布给别人」时再起。

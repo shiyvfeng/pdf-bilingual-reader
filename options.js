@@ -100,6 +100,23 @@ async function refreshReasoningContext(selected = el("reasoningEffort").value) {
   renderReasoningOptions(activeReasoningCapability, selected);
 }
 
+async function syncReasoningSelection(nextSettings) {
+  if (isHydrating || hasUnsavedChanges || !nextSettings) return;
+  if (reasoningCapabilityKey(nextSettings) !== reasoningCapabilityKey(connectionDraft())) return;
+  const previous = el("reasoningEffort").value;
+  await refreshReasoningContext(nextSettings.reasoningEffort || DEFAULTS.reasoningEffort);
+  if (isHydrating || hasUnsavedChanges) return;
+  const current = el("reasoningEffort").value;
+  if (previous !== current) {
+    setStatus(`思考强度已从阅读页同步为“${reasoningLevelLabel(current)}”`, "ok");
+  }
+}
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local" || !changes.settings?.newValue) return;
+  void syncReasoningSelection(changes.settings.newValue);
+});
+
 async function load() {
   try {
     const settings = await getSettings();

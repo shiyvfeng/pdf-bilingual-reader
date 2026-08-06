@@ -63,3 +63,23 @@ test("viewer exposes model-aware reasoning, abort, and destructive retranslation
   assert.match(source, /openRetranslateDialog\(idx\)/);
   assert.match(translate, /signal: options\.signal/);
 });
+
+test("viewer renders streamed previews but only commits the validated complete result", async () => {
+  const [source, css, options] = await Promise.all([
+    readFile(new URL("../viewer.js", import.meta.url), "utf8"),
+    readFile(new URL("../viewer.css", import.meta.url), "utf8"),
+    readFile(new URL("../options.js", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(source, /const STREAM_RENDER_INTERVAL_MS = \d+;/);
+  assert.match(source, /onProgress: streamingPreview\.update/);
+  assert.match(source, /onProgress\?\.\("", \{ reset: true, retry: true \}\)/);
+  assert.match(source, /assessTranslationCompleteness\(markedText, md\)/);
+  assert.match(source, /await cacheSet\(idx \+ 1, md\)/);
+  assert.match(source, /st\.transEl\.innerHTML = injectFigures\(renderMarkdown\(md\), regions\)/);
+  assert.match(css, /\.trans-body\.streaming::after/);
+
+  assert.match(source, /chrome\.storage\.onChanged\.addListener\(handleReasoningStorageChange\)/);
+  assert.match(options, /chrome\.storage\.onChanged\.addListener/);
+  assert.match(options, /syncReasoningSelection\(changes\.settings\.newValue\)/);
+});

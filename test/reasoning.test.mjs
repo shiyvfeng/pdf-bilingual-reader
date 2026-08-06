@@ -59,6 +59,7 @@ test("provider-specific request bodies use their native reasoning controls", () 
     model: "custom-reasoning-model",
     reasoningEffort: "low",
   });
+  assert.equal(openai.stream, true);
   assert.equal(openai.reasoning_effort, "low");
 
   const anthropic = buildAnthropicRequestBody("Hello", {
@@ -66,6 +67,7 @@ test("provider-specific request bodies use their native reasoning controls", () 
     model: "claude-test",
     reasoningEffort: "medium",
   });
+  assert.equal(anthropic.stream, true);
   assert.deepEqual(anthropic.output_config, { effort: "medium" });
   const anthropicOff = buildAnthropicRequestBody("Hello", {
     provider: "anthropic",
@@ -177,8 +179,10 @@ test("translation forwards AbortSignal to the provider request", async () => {
   const originalFetch = globalThis.fetch;
   const controller = new AbortController();
   let receivedSignal;
+  let receivedBody;
   globalThis.fetch = async (_url, init) => {
     receivedSignal = init.signal;
+    receivedBody = JSON.parse(init.body);
     return new Response(
       JSON.stringify({ choices: [{ message: { content: "你好" } }] }),
       { status: 200, headers: { "Content-Type": "application/json" } }
@@ -188,6 +192,7 @@ test("translation forwards AbortSignal to the provider request", async () => {
     const translated = await translateText("Hello", deepseek, { signal: controller.signal });
     assert.equal(translated, "你好");
     assert.equal(receivedSignal, controller.signal);
+    assert.equal(receivedBody.stream, true);
   } finally {
     globalThis.fetch = originalFetch;
   }
