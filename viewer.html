@@ -14,14 +14,42 @@
       </div>
       <div class="tb-right">
         <span id="status" class="muted"></span>
+        <label id="reasoning-control" class="reasoning-control" title="已译页面需重新翻译后才会使用新的思考强度">
+          <span class="reasoning-label">思考强度</span>
+          <input
+            type="range"
+            id="reasoning-slider"
+            min="0"
+            max="1"
+            step="1"
+            value="1"
+            aria-label="思考强度"
+          />
+          <output id="reasoning-value" for="reasoning-slider">当前：低</output>
+        </label>
+        <button id="btn-stop" class="toolbar-button stop-button" disabled>停止翻译</button>
         <label class="toggle">
           <input type="checkbox" id="auto-toggle" /> 滚动时自动翻译
         </label>
-        <button id="btn-export">导出译文</button>
-        <button id="btn-settings">设置</button>
+        <button id="btn-export" class="toolbar-button">导出译文</button>
+        <button id="btn-settings" class="toolbar-button">设置</button>
       </div>
     </header>
     <div id="banner" class="banner hidden"></div>
+    <dialog id="retranslate-dialog" class="confirm-dialog" aria-labelledby="retranslate-title">
+      <form method="dialog" class="confirm-card">
+        <button class="dialog-close" value="cancel" aria-label="关闭">×</button>
+        <p class="dialog-eyebrow">重新翻译</p>
+        <h2 id="retranslate-title">确认清空当前译文</h2>
+        <p id="retranslate-message">重新翻译会清空当前页面已翻译的内容，请确认。</p>
+        <div class="dialog-actions">
+          <button type="button" id="dialog-download" class="toolbar-button">下载已完成译文</button>
+          <button type="button" id="dialog-confirm" class="toolbar-button primary-action">
+            重新翻译
+          </button>
+        </div>
+      </form>
+    </dialog>
     <main id="pages">
       <div id="pdf-loading" class="pdf-loading" role="status" aria-live="polite">
         <span class="pdf-loading-spinner" aria-hidden="true"></span>

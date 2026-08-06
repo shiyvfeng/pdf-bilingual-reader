@@ -15,6 +15,12 @@ import { detectRegions, buildMarkedText, MARKER_RE } from "./figures.js";
 import { orderTextItems } from "./reading-order.js";
 import { assessTranslationCompleteness } from "./translation-quality.js";
 import { accessTarget } from "./source-access.js";
+import {
+  getCachedReasoningCapability,
+  normalizeReasoningEffort,
+  provisionalReasoningCapability,
+  reasoningLevelLabel,
+} from "./reasoning.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("lib/pdf.worker.mjs");
 const CMAP_URL = chrome.runtime.getURL("lib/cmaps/");
@@ -39,11 +45,22 @@ const titleEl = $("#doc-title");
 const bannerEl = $("#banner");
 const loadingEl = $("#pdf-loading");
 const autoToggle = $("#auto-toggle");
+const reasoningControl = $("#reasoning-control");
+const reasoningSlider = $("#reasoning-slider");
+const reasoningValue = $("#reasoning-value");
+const stopButton = $("#btn-stop");
+const retranslateDialog = $("#retranslate-dialog");
+const dialogDownload = $("#dialog-download");
+const dialogConfirm = $("#dialog-confirm");
 
 let settings;
 let pdfDoc;
 let fileUrl;
-const pageState = []; // index -> { row, canvas, transEl, btn, canvasRendered, translating, done }
+let reasoningCapability;
+let reasoningLevels = ["off", "low"];
+let pendingRetranslateIdx = null;
+let statusNoticeTimer = null;
+const pageState = []; // index -> { row, canvas, transEl, btn, canvasRendered, translating, done, controller }
 
 // ----- helpers -----
 
@@ -71,6 +88,41 @@ function hideBanner() {
 }
 function finishPdfLoading() {
   loadingEl.hidden = true;
+}
+
+function selectedReasoningEffort() {
+  return reasoningLevels[Number(reasoningSlider.value)] || settings?.reasoningEffort || "low";
+}
+
+function updateReasoningSliderDisplay() {
+  const value = Number(reasoningSlider.value) || 0;
+  const max = Number(reasoningSlider.max) || 0;
+  const effort = reasoningLevels[value] || reasoningLevels[0] || "default";
+  reasoningSlider.style.setProperty("--range-progress", `${max ? (value / max) * 100 : 0}%`);
+  reasoningSlider.setAttribute("aria-valuetext", reasoningLevelLabel(effort));
+  reasoningValue.textContent = `当前：${reasoningLevelLabel(effort)}`;
+}
+
+function configureReasoningSlider(capability, selected) {
+  reasoningCapability = capability;
+  reasoningLevels = capability?.levels?.length ? capability.levels : ["off", "low"];
+  const effort = normalizeReasoningEffort(selected, reasoningLevels);
+  reasoningSlider.min = "0";
+  reasoningSlider.max = String(Math.max(0, reasoningLevels.length - 1));
+  reasoningSlider.value = String(Math.max(0, reasoningLevels.indexOf(effort)));
+  reasoningControl.title = capability?.note
+    ? `${capability.note} 已译页面需重新翻译后才会使用新的思考强度。`
+    : "已译页面需重新翻译后才会使用新的思考强度。";
+  updateReasoningSliderDisplay();
+}
+
+function setTransientStatus(message, duration = 4200) {
+  clearTimeout(statusNoticeTimer);
+  statusEl.textContent = message;
+  statusNoticeTimer = setTimeout(() => {
+    statusNoticeTimer = null;
+    updateStatus();
+  }, duration);
 }
 
 // We can fetch a cross-origin PDF only with access to its source. HTTP(S) origins
@@ -165,9 +217,15 @@ function updateStatus() {
   const total = pageState.length;
   const done = pageState.filter((s) => s && s.done).length;
   const busy = pageState.filter((s) => s && s.translating).length;
-  statusEl.textContent = total
-    ? `已翻译 ${done}/${total}${busy ? ` · 翻译中 ${busy}` : ""}`
-    : "";
+  if (!statusNoticeTimer) {
+    statusEl.textContent = total
+      ? `已翻译 ${done}/${total}${busy ? ` · 翻译中 ${busy}` : ""}`
+      : "";
+  }
+  const sliderLocked = busy > 0 || reasoningLevels.length < 2;
+  reasoningSlider.disabled = sliderLocked;
+  reasoningControl.classList.toggle("is-disabled", sliderLocked);
+  stopButton.disabled = busy === 0;
 }
 
 // ----- translation cache -----
@@ -191,8 +249,12 @@ async function cacheDelete(page) {
   await chrome.storage.local.remove(cacheKey(page));
 }
 
-async function requestCompleteTranslation(markedText, { strictCompleteness = false } = {}) {
-  let md = await translateText(markedText, settings, { strictCompleteness });
+async function requestCompleteTranslation(
+  markedText,
+  requestSettings,
+  { strictCompleteness = false, signal } = {}
+) {
+  let md = await translateText(markedText, requestSettings, { strictCompleteness, signal });
   let quality = assessTranslationCompleteness(markedText, md);
 
   // A normal request gets one stricter retry. If an invalid cached result was
@@ -200,7 +262,10 @@ async function requestCompleteTranslation(markedText, { strictCompleteness = fal
   // paid API call during that recovery path.
   if (!quality.complete && !strictCompleteness) {
     console.warn("[pdf-bilingual] incomplete translation; retrying once", quality);
-    md = await translateText(markedText, settings, { strictCompleteness: true });
+    md = await translateText(markedText, requestSettings, {
+      strictCompleteness: true,
+      signal,
+    });
     quality = assessTranslationCompleteness(markedText, md);
   }
 
@@ -215,18 +280,43 @@ async function requestCompleteTranslation(markedText, { strictCompleteness = fal
 
 let inFlight = 0;
 const waitQ = [];
-async function acquire() {
+function abortError(signal) {
+  return signal?.reason || new DOMException("翻译已停止", "AbortError");
+}
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw abortError(signal);
+}
+async function acquire(signal) {
+  throwIfAborted(signal);
   if (inFlight < (settings.concurrency || 2)) {
     inFlight++;
     return;
   }
-  await new Promise((resolve) => waitQ.push(resolve));
-  inFlight++;
+  await new Promise((resolve, reject) => {
+    const entry = { resolve, reject, signal, onAbort: null };
+    entry.onAbort = () => {
+      const index = waitQ.indexOf(entry);
+      if (index !== -1) waitQ.splice(index, 1);
+      signal?.removeEventListener("abort", entry.onAbort);
+      reject(abortError(signal));
+    };
+    signal?.addEventListener("abort", entry.onAbort, { once: true });
+    waitQ.push(entry);
+  });
 }
 function release() {
-  inFlight--;
-  const next = waitQ.shift();
-  if (next) next();
+  inFlight = Math.max(0, inFlight - 1);
+  while (waitQ.length) {
+    const next = waitQ.shift();
+    next.signal?.removeEventListener("abort", next.onAbort);
+    if (next.signal?.aborted) {
+      next.reject(abortError(next.signal));
+      continue;
+    }
+    inFlight++;
+    next.resolve();
+    break;
+  }
 }
 
 // ----- pdf text + rendering -----
@@ -422,13 +512,30 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
   if (!st || st.translating) return;
   if (st.done && !force) return;
 
+  const controller = new AbortController();
+  const { signal } = controller;
+  const requestSettings = {
+    ...settings,
+    reasoningEffort: selectedReasoningEffort(),
+    reasoningProfile: reasoningCapability?.protocol || settings.reasoningProfile,
+  };
   st.translating = true;
+  st.controller = controller;
   st.btn.disabled = true;
+  if (force) {
+    st.done = false;
+    st.btn.textContent = "翻译";
+  }
   showSkeleton(st);
   updateStatus();
 
   try {
+    // Re-translation is intentionally destructive after the user confirms it.
+    // The confirmation dialog offers a download before this cache entry is removed.
+    if (force) await cacheDelete(idx + 1);
+    throwIfAborted(signal);
     const { regions, markedText } = await ensureAnalysis(idx);
+    throwIfAborted(signal);
     const prose = markedText.replace(MARKER_RE, "").trim();
 
     // No prose to translate. If we cropped figures/tables, show those (no API
@@ -436,6 +543,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
     if (prose.length < 2) {
       if (regions.length) {
         await ensureCrops(idx);
+        throwIfAborted(signal);
         const figs = regions.filter((r) => r.dataURL).map(figureHtml).join("");
         if (figs) {
           st.transEl.className = "trans-body";
@@ -447,7 +555,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
         setTransState(st, "empty", "（本页无可提取文本，可能是整页图表 / 扫描页）");
       }
       st.done = true;
-      st.btn.textContent = "重译";
+      st.btn.textContent = "重新翻译";
       return;
     }
 
@@ -463,6 +571,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
     }
 
     let md = force ? null : await cacheGet(idx + 1);
+    throwIfAborted(signal);
     let strictCompleteness = false;
     if (md != null) {
       const quality = assessTranslationCompleteness(markedText, md);
@@ -474,8 +583,10 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
       }
     }
     if (md == null) {
-      await acquire();
+      let acquired = false;
       try {
+        await acquire(signal);
+        acquired = true;
         // Auto-translation only: if the user scrolled far away while this page
         // waited for a free slot, skip the API call to save cost. It retries
         // when scrolled back into view (st.done stays false). Manual clicks
@@ -484,19 +595,31 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
           setTransState(st, "loading", "尚未翻译");
           return;
         }
-        md = await requestCompleteTranslation(markedText, { strictCompleteness });
+        md = await requestCompleteTranslation(markedText, requestSettings, {
+          strictCompleteness,
+          signal,
+        });
       } finally {
-        release();
+        if (acquired) release();
       }
+      throwIfAborted(signal);
       await cacheSet(idx + 1, md);
     }
+    throwIfAborted(signal);
     await ensureCrops(idx);
+    throwIfAborted(signal);
     st.transEl.className = "trans-body";
     st.transEl.innerHTML = injectFigures(renderMarkdown(md), regions);
     st.done = true;
-    st.btn.textContent = "重译";
+    st.btn.textContent = "重新翻译";
   } catch (e) {
     const msg = String(e?.message || e);
+    if (e?.name === "AbortError" || msg === "TRANSLATION_STOPPED") {
+      setTransState(st, "loading", "翻译已停止");
+      st.done = false;
+      st.btn.textContent = "翻译";
+      return;
+    }
     setTransState(
       st,
       "error",
@@ -510,9 +633,32 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
     );
   } finally {
     st.translating = false;
+    if (st.controller === controller) st.controller = null;
     st.btn.disabled = false;
     updateStatus();
   }
+}
+
+function stopAllTranslations() {
+  const active = pageState.filter((st) => st?.translating && st.controller);
+  if (!active.length) return;
+  stopButton.disabled = true;
+  clearTimeout(statusNoticeTimer);
+  statusNoticeTimer = null;
+  statusEl.textContent = `正在停止 ${active.length} 个翻译任务…`;
+  for (const st of active) {
+    st.controller.abort(new DOMException("TRANSLATION_STOPPED", "AbortError"));
+  }
+}
+
+function openRetranslateDialog(idx) {
+  pendingRetranslateIdx = idx;
+  retranslateDialog.showModal();
+}
+
+function closeRetranslateDialog() {
+  pendingRetranslateIdx = null;
+  if (retranslateDialog.open) retranslateDialog.close();
 }
 
 // ----- page rows -----
@@ -538,7 +684,10 @@ function makeRow(idx) {
   const btn = document.createElement("button");
   btn.className = "mini";
   btn.textContent = "翻译";
-  btn.addEventListener("click", () => translatePage(idx, { force: pageState[idx].done }));
+  btn.addEventListener("click", () => {
+    if (pageState[idx].done) openRetranslateDialog(idx);
+    else translatePage(idx);
+  });
   bar.appendChild(btn);
   const body = document.createElement("div");
   body.className = "trans-body loading";
@@ -556,6 +705,7 @@ function makeRow(idx) {
     canvasRendered: false,
     translating: false,
     done: false,
+    controller: null,
   };
 }
 
@@ -655,6 +805,60 @@ async function exportBilingual() {
 
 async function init() {
   settings = await getSettings();
+  try {
+    reasoningCapability = await getCachedReasoningCapability(settings);
+  } catch (error) {
+    console.warn("[pdf-bilingual] failed to read reasoning capability cache", error);
+  }
+  reasoningCapability ||= provisionalReasoningCapability(settings);
+  const normalizedEffort = normalizeReasoningEffort(
+    settings.reasoningEffort,
+    reasoningCapability.levels
+  );
+  configureReasoningSlider(reasoningCapability, normalizedEffort);
+  if (
+    settings.reasoningEffort !== normalizedEffort ||
+    settings.reasoningProfile !== reasoningCapability.protocol
+  ) {
+    settings.reasoningEffort = normalizedEffort;
+    settings.reasoningProfile = reasoningCapability.protocol;
+    await saveSettings(settings);
+  }
+
+  reasoningSlider.addEventListener("input", updateReasoningSliderDisplay);
+  reasoningSlider.addEventListener("change", async () => {
+    const effort = selectedReasoningEffort();
+    settings.reasoningEffort = effort;
+    settings.reasoningProfile = reasoningCapability.protocol;
+    const stored = await getSettings();
+    stored.reasoningEffort = effort;
+    stored.reasoningProfile = reasoningCapability.protocol;
+    await saveSettings(stored);
+    setTransientStatus(
+      `思考强度已调为“${reasoningLevelLabel(effort)}”；已译页面需点“重新翻译”后生效`
+    );
+  });
+  stopButton.addEventListener("click", stopAllTranslations);
+  retranslateDialog.addEventListener("click", (event) => {
+    if (event.target === retranslateDialog) closeRetranslateDialog();
+  });
+  retranslateDialog.addEventListener("close", () => {
+    pendingRetranslateIdx = null;
+  });
+  dialogDownload.addEventListener("click", async () => {
+    dialogDownload.disabled = true;
+    try {
+      await exportBilingual();
+    } finally {
+      dialogDownload.disabled = false;
+    }
+  });
+  dialogConfirm.addEventListener("click", () => {
+    const idx = pendingRetranslateIdx;
+    closeRetranslateDialog();
+    if (idx != null) translatePage(idx, { force: true });
+  });
+
   autoToggle.checked = settings.autoTranslate !== false;
   autoToggle.addEventListener("change", async () => {
     settings.autoTranslate = autoToggle.checked;

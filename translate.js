@@ -4,6 +4,11 @@
 // cross-origin fetches bypass CORS for the three known providers.
 
 import { resolveBaseUrl, resolveModel } from "./config.js";
+import {
+  applyReasoningToAnthropic,
+  applyReasoningToGemini,
+  applyReasoningToOpenAI,
+} from "./reasoning.js";
 
 export function buildSystemPrompt(settings, { strictCompleteness = false } = {}) {
   const target = settings.targetLang || "中文";
@@ -52,32 +57,55 @@ export function buildSystemPrompt(settings, { strictCompleteness = false } = {})
   );
 }
 
-async function callOpenAI(text, settings, options) {
-  const url = `${resolveBaseUrl(settings)}/chat/completions`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.apiKey}`,
-    },
-    body: JSON.stringify({
+export function buildOpenAIRequestBody(text, settings, options = {}) {
+  return applyReasoningToOpenAI(
+    {
       model: resolveModel(settings),
       temperature: 0.2,
       messages: [
         { role: "system", content: buildSystemPrompt(settings, options) },
         { role: "user", content: text },
       ],
-    }),
+    },
+    settings,
+    options.reasoningEffort
+  );
+}
+
+async function callOpenAI(text, settings, options) {
+  const url = `${resolveBaseUrl(settings)}/chat/completions`;
+  const res = await fetch(url, {
+    method: "POST",
+    signal: options.signal,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${settings.apiKey}`,
+    },
+    body: JSON.stringify(buildOpenAIRequestBody(text, settings, options)),
   });
   if (!res.ok) throw new Error(`OpenAI ${res.status}: ${await res.text()}`);
   const data = await res.json();
   return (data.choices?.[0]?.message?.content || "").trim();
 }
 
+export function buildAnthropicRequestBody(text, settings, options = {}) {
+  return applyReasoningToAnthropic(
+    {
+      model: resolveModel(settings),
+      max_tokens: 8192,
+      system: buildSystemPrompt(settings, options),
+      messages: [{ role: "user", content: text }],
+    },
+    settings,
+    options.reasoningEffort
+  );
+}
+
 async function callAnthropic(text, settings, options) {
   const url = `${resolveBaseUrl(settings)}/messages`;
   const res = await fetch(url, {
     method: "POST",
+    signal: options.signal,
     headers: {
       "Content-Type": "application/json",
       "x-api-key": settings.apiKey,
@@ -85,12 +113,7 @@ async function callAnthropic(text, settings, options) {
       // Required for calling the Anthropic API directly from a browser (handoff §F).
       "anthropic-dangerous-direct-browser-access": "true",
     },
-    body: JSON.stringify({
-      model: resolveModel(settings),
-      max_tokens: 8192,
-      system: buildSystemPrompt(settings, options),
-      messages: [{ role: "user", content: text }],
-    }),
+    body: JSON.stringify(buildAnthropicRequestBody(text, settings, options)),
   });
   if (!res.ok) throw new Error(`Anthropic ${res.status}: ${await res.text()}`);
   const data = await res.json();
@@ -100,6 +123,18 @@ async function callAnthropic(text, settings, options) {
     .trim();
 }
 
+export function buildGeminiRequestBody(text, settings, options = {}) {
+  return applyReasoningToGemini(
+    {
+      systemInstruction: { parts: [{ text: buildSystemPrompt(settings, options) }] },
+      contents: [{ role: "user", parts: [{ text }] }],
+      generationConfig: { temperature: 0.2 },
+    },
+    settings,
+    options.reasoningEffort
+  );
+}
+
 async function callGemini(text, settings, options) {
   const model = resolveModel(settings);
   const url = `${resolveBaseUrl(settings)}/models/${model}:generateContent?key=${encodeURIComponent(
@@ -107,12 +142,9 @@ async function callGemini(text, settings, options) {
   )}`;
   const res = await fetch(url, {
     method: "POST",
+    signal: options.signal,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: buildSystemPrompt(settings, options) }] },
-      contents: [{ role: "user", parts: [{ text }] }],
-      generationConfig: { temperature: 0.2 },
-    }),
+    body: JSON.stringify(buildGeminiRequestBody(text, settings, options)),
   });
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
   const data = await res.json();

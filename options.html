@@ -105,6 +105,16 @@
               <span class="field-label">并发数</span>
               <input id="concurrency" type="number" min="1" max="8" step="1" />
             </label>
+            <label class="field" for="reasoningEffort">
+              <span class="field-label">思考强度</span>
+              <select id="reasoningEffort">
+                <option value="off">关闭</option>
+                <option value="low" selected>低</option>
+              </select>
+              <span class="field-help" id="reasoningHelp">
+                首次保存或测试连接时会自动识别该模型支持的档位。
+              </span>
+            </label>
           </div>
 
           <div class="option-list">

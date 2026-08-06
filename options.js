@@ -1,5 +1,14 @@
 import { getSettings, saveSettings, PROVIDER_DEFAULTS, DEFAULTS } from "./config.js";
 import { translateText } from "./translate.js";
+import {
+  ensureReasoningCapability,
+  getCachedReasoningCapability,
+  knownReasoningCapability,
+  normalizeReasoningEffort,
+  provisionalReasoningCapability,
+  reasoningCapabilityKey,
+  reasoningLevelLabel,
+} from "./reasoning.js";
 
 const el = (id) => document.getElementById(id);
 const form = el("form");
@@ -7,6 +16,8 @@ let isHydrating = true;
 let hasUnsavedChanges = false;
 let clearArmed = false;
 let clearTimer = null;
+let activeReasoningCapability = null;
+let reasoningRefreshId = 0;
 
 function applyProviderContext() {
   const defaults = PROVIDER_DEFAULTS[el("provider").value] || {};
@@ -46,6 +57,49 @@ function markDirty() {
   }
 }
 
+function connectionDraft() {
+  return {
+    provider: el("provider").value,
+    apiKey: el("apiKey").value.trim(),
+    baseUrl: el("baseUrl").value.trim(),
+    model: el("model").value.trim(),
+  };
+}
+
+function renderReasoningOptions(capability, selected) {
+  const select = el("reasoningEffort");
+  const levels = capability?.levels?.length ? capability.levels : ["off", "low"];
+  const value = normalizeReasoningEffort(selected || DEFAULTS.reasoningEffort, levels);
+  select.replaceChildren(
+    ...levels.map((level) => {
+      const option = document.createElement("option");
+      option.value = level;
+      option.textContent = reasoningLevelLabel(level);
+      return option;
+    })
+  );
+  select.value = value;
+  select.disabled = levels.length < 2;
+  el("reasoningHelp").textContent = capability?.note || "当前模型未提供可调思考档位。";
+}
+
+async function refreshReasoningContext(selected = el("reasoningEffort").value) {
+  const refreshId = ++reasoningRefreshId;
+  const draft = connectionDraft();
+  const known = knownReasoningCapability(draft);
+  let capability = known;
+  if (draft.model) {
+    try {
+      capability = (await getCachedReasoningCapability(draft)) || known;
+    } catch {
+      // Storage failure is surfaced by load/save; keep the provisional UI usable.
+    }
+  }
+  if (refreshId !== reasoningRefreshId) return;
+  activeReasoningCapability = capability || provisionalReasoningCapability(draft);
+  renderReasoningOptions(activeReasoningCapability, selected);
+}
+
 async function load() {
   try {
     const settings = await getSettings();
@@ -63,6 +117,7 @@ async function load() {
     el("interceptScope").value = settings.interceptScope || "arxiv";
     applyProviderContext();
     syncScopeState();
+    await refreshReasoningContext(settings.reasoningEffort || DEFAULTS.reasoningEffort);
   } catch (error) {
     setStatus(`读取设置失败：${String(error?.message || error)}`, "err");
   } finally {
@@ -72,7 +127,7 @@ async function load() {
 }
 
 function collect() {
-  return {
+  const collected = {
     provider: el("provider").value,
     apiKey: el("apiKey").value.trim(),
     baseUrl: el("baseUrl").value.trim(),
@@ -80,12 +135,19 @@ function collect() {
     targetLang: el("targetLang").value.trim() || DEFAULTS.targetLang,
     sourceLang: el("sourceLang").value.trim() || "auto",
     concurrency: Math.max(1, Math.min(8, Number(el("concurrency").value) || 2)),
+    reasoningEffort: el("reasoningEffort").value || DEFAULTS.reasoningEffort,
     autoTranslate: el("autoTranslate").checked,
     embedFigures: el("embedFigures").checked,
     pdfBall: el("pdfBall").checked,
     autoIntercept: el("autoIntercept").checked,
     interceptScope: el("interceptScope").value,
   };
+  const capability =
+    activeReasoningCapability?.key === reasoningCapabilityKey(collected)
+      ? activeReasoningCapability
+      : provisionalReasoningCapability(collected);
+  collected.reasoningProfile = capability.protocol;
+  return collected;
 }
 
 function requireConnectionFields() {
@@ -94,7 +156,12 @@ function requireConnectionFields() {
   return false;
 }
 
-el("provider").addEventListener("change", applyProviderContext);
+el("provider").addEventListener("change", () => {
+  applyProviderContext();
+  void refreshReasoningContext();
+});
+el("model").addEventListener("change", () => void refreshReasoningContext());
+el("baseUrl").addEventListener("change", () => void refreshReasoningContext());
 el("pdfBall").addEventListener("change", syncScopeState);
 el("autoIntercept").addEventListener("change", syncScopeState);
 el("interceptScope").addEventListener("change", syncScopeState);
@@ -143,8 +210,32 @@ form.addEventListener("submit", async (event) => {
     }
 
     await saveSettings(settings);
+    setStatus("设置已保存，正在识别模型支持的思考强度…");
+    try {
+      const previousEffort = settings.reasoningEffort;
+      const capability = await ensureReasoningCapability(settings);
+      settings.reasoningProfile = capability.protocol;
+      settings.reasoningEffort = normalizeReasoningEffort(previousEffort, capability.levels);
+      activeReasoningCapability = capability;
+      renderReasoningOptions(capability, settings.reasoningEffort);
+      await saveSettings(settings);
+      const levels = capability.levels.map(reasoningLevelLabel).join(" / ");
+      const normalized = settings.reasoningEffort !== previousEffort;
+      setStatus(
+        `设置已保存；可用思考档位：${levels}${
+          normalized ? `；已选择最低可用非关闭档“${reasoningLevelLabel(settings.reasoningEffort)}”` : ""
+        }`,
+        "ok"
+      );
+    } catch (error) {
+      setStatus(
+        `设置已保存；思考强度识别失败，将暂用“${reasoningLevelLabel(
+          settings.reasoningEffort
+        )}”：${String(error?.message || error).slice(0, 160)}`,
+        "dirty"
+      );
+    }
     hasUnsavedChanges = false;
-    setStatus("设置已保存", "ok");
   } catch (error) {
     setStatus(`保存失败：${String(error?.message || error)}`, "err");
   } finally {
@@ -157,14 +248,27 @@ el("test").addEventListener("click", async () => {
   const button = el("test");
   const settings = collect();
   setBusy(button, true, "测试中…");
-  setStatus("正在连接翻译服务…");
+  setStatus("正在识别模型档位并连接翻译服务…");
 
   try {
+    const capability = await ensureReasoningCapability(settings);
+    settings.reasoningProfile = capability.protocol;
+    settings.reasoningEffort = normalizeReasoningEffort(
+      settings.reasoningEffort,
+      capability.levels
+    );
+    activeReasoningCapability = capability;
+    renderReasoningOptions(capability, settings.reasoningEffort);
     await translateText(
       "Hello, world. This is a connectivity test.",
       settings
     );
-    setStatus(hasUnsavedChanges ? "连接成功，当前设置尚未保存" : "连接成功", "ok");
+    setStatus(
+      `${hasUnsavedChanges ? "连接成功，当前设置尚未保存" : "连接成功"}；思考强度：${reasoningLevelLabel(
+        settings.reasoningEffort
+      )}`,
+      "ok"
+    );
   } catch (error) {
     setStatus(`连接失败：${String(error?.message || error).slice(0, 220)}`, "err");
   } finally {
