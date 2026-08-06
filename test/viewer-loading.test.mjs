@@ -36,3 +36,25 @@ test("viewer rejects incomplete cached or fresh translations before rendering", 
   assert.match(source, /strictCompleteness: true/);
   assert.match(source, /throw new Error\("INCOMPLETE_TRANSLATION"\)/);
 });
+
+test("viewer exposes model-aware reasoning, abort, and destructive retranslation controls", async () => {
+  const [html, css, source, translate] = await Promise.all([
+    readFile(new URL("../viewer.html", import.meta.url), "utf8"),
+    readFile(new URL("../viewer.css", import.meta.url), "utf8"),
+    readFile(new URL("../viewer.js", import.meta.url), "utf8"),
+    readFile(new URL("../translate.js", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(html, /id="reasoning-slider"/);
+  assert.match(html, /id="btn-stop"[^>]*disabled/);
+  assert.match(html, /重新翻译会清空当前页面已翻译的内容，请确认。/);
+  assert.match(html, /下载已完成译文/);
+  assert.match(css, /#reasoning-slider::-webkit-slider-runnable-track/);
+  assert.match(source, /new AbortController\(\)/);
+  assert.match(source, /st\.controller\.abort\(/);
+  assert.match(source, /reasoningSlider\.disabled = sliderLocked/);
+  assert.match(source, /stopButton\.disabled = busy === 0/);
+  assert.match(source, /if \(force\) await cacheDelete\(idx \+ 1\)/);
+  assert.match(source, /openRetranslateDialog\(idx\)/);
+  assert.match(translate, /signal: options\.signal/);
+});

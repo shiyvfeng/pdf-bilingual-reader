@@ -7,6 +7,11 @@ export const DEFAULTS = {
   apiKey: "",
   baseUrl: "", // optional override; falls back to per-provider default
   model: "", // user-supplied model ID; the extension intentionally has no default model
+  // Translation is latency-sensitive, so use the lowest commonly supported
+  // thinking level by default. Model discovery may normalize this to that
+  // model's lowest non-disabled level (DeepSeek V4, for example, starts at high).
+  reasoningEffort: "low",
+  reasoningProfile: "openai",
   targetLang: "中文",
   sourceLang: "auto",
   autoTranslate: true, // translate pages as they scroll into view
