@@ -118,7 +118,7 @@ button {
 
 .reasoning-control {
   display: grid;
-  grid-template-columns: auto 112px minmax(30px, auto);
+  grid-template-columns: auto 104px 88px;
   align-items: center;
   gap: 8px;
   min-height: 34px;
@@ -138,14 +138,23 @@ button {
   font-weight: 600;
 }
 #reasoning-value {
-  min-width: 30px;
-  color: var(--ink);
+  box-sizing: border-box;
+  width: 88px;
+  padding: 3px 7px;
+  border: 1px solid #d7e0e9;
+  border-radius: 999px;
+  background: #f7f9fb;
+  color: #304b69;
   font-weight: 650;
-  text-align: right;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
 }
 #reasoning-slider {
   --range-progress: 0%;
-  width: 112px;
+  width: 104px;
   height: 22px;
   margin: 0;
   padding: 0;
@@ -520,7 +529,7 @@ button {
     text-align: left;
   }
   .reasoning-control {
-    grid-template-columns: auto minmax(88px, 1fr) auto;
+    grid-template-columns: auto minmax(88px, 1fr) 88px;
     flex: 1 1 190px;
   }
   #reasoning-slider {

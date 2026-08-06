@@ -100,7 +100,7 @@ function updateReasoningSliderDisplay() {
   const effort = reasoningLevels[value] || reasoningLevels[0] || "default";
   reasoningSlider.style.setProperty("--range-progress", `${max ? (value / max) * 100 : 0}%`);
   reasoningSlider.setAttribute("aria-valuetext", reasoningLevelLabel(effort));
-  reasoningValue.textContent = reasoningLevelLabel(effort);
+  reasoningValue.textContent = `当前：${reasoningLevelLabel(effort)}`;
 }
 
 function configureReasoningSlider(capability, selected) {
