@@ -355,6 +355,14 @@ button {
   white-space: pre-wrap;
   font-size: 13px;
 }
+.trans-body.streaming::after {
+  content: "正在生成…";
+  display: block;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
 .trans-body h1,
 .trans-body h2,
 .trans-body h3,

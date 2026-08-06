@@ -62,6 +62,7 @@ export function buildOpenAIRequestBody(text, settings, options = {}) {
     {
       model: resolveModel(settings),
       temperature: 0.2,
+      stream: true,
       messages: [
         { role: "system", content: buildSystemPrompt(settings, options) },
         { role: "user", content: text },
@@ -72,6 +73,122 @@ export function buildOpenAIRequestBody(text, settings, options = {}) {
   );
 }
 
+function contentText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => (typeof part === "string" ? part : part?.text || part?.content || ""))
+    .join("");
+}
+
+function responseError(label, data) {
+  const error = data?.error;
+  if (!error) return null;
+  const detail = typeof error === "string" ? error : error.message || JSON.stringify(error);
+  return new Error(`${label} 流式响应失败：${detail}`);
+}
+
+function appendProgress(state, delta, onProgress) {
+  const text = contentText(delta);
+  if (!text) return;
+  state.text += text;
+  onProgress?.(state.text, { delta: text });
+}
+
+function dispatchSseBlock(block, onEvent) {
+  const lines = block.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const event = lines.find((line) => line.startsWith("event:"))?.slice(6).trim() || "message";
+  const data = lines
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).replace(/^ /, ""))
+    .join("\n");
+  if (!data) return true;
+  if (data.trim() === "[DONE]") return false;
+
+  let parsed;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    throw new Error("流式响应格式错误：收到无法解析的 SSE 数据");
+  }
+  onEvent(parsed, event);
+  return true;
+}
+
+function consumeSseText(text, onEvent) {
+  let buffer = text;
+  while (buffer) {
+    const boundary = /\r?\n\r?\n/.exec(buffer);
+    if (!boundary) break;
+    const block = buffer.slice(0, boundary.index);
+    buffer = buffer.slice(boundary.index + boundary[0].length);
+    if (!dispatchSseBlock(block, onEvent)) return;
+  }
+  if (buffer.trim()) dispatchSseBlock(buffer, onEvent);
+}
+
+async function consumeSse(response, onEvent) {
+  if (!response.body?.getReader) {
+    consumeSseText(await response.text(), onEvent);
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+
+    let boundary;
+    while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+      const block = buffer.slice(0, boundary.index);
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+      if (!dispatchSseBlock(block, onEvent)) {
+        await reader.cancel();
+        return;
+      }
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) dispatchSseBlock(buffer, onEvent);
+}
+
+async function readProviderResponse(
+  response,
+  { label, onProgress, textFromJson, textFromEvent }
+) {
+  if (!response.ok) throw new Error(`${label} ${response.status}: ${await response.text()}`);
+
+  const state = { text: "" };
+  const acceptData = (data, event = "message") => {
+    const error = responseError(label, data);
+    if (error) throw error;
+    appendProgress(state, textFromEvent(data, event), onProgress);
+  };
+  const contentType = response.headers.get("Content-Type") || "";
+
+  if (/text\/event-stream/i.test(contentType)) {
+    await consumeSse(response, acceptData);
+  } else {
+    // A few OpenAI-compatible proxies ignore `stream: true` and still return a
+    // normal JSON response. Keep them working; malformed/mislabeled SSE falls
+    // back to complete parsing, though it cannot provide progressive updates.
+    const raw = await response.text();
+    try {
+      const data = JSON.parse(raw);
+      const error = responseError(label, data);
+      if (error) throw error;
+      appendProgress(state, textFromJson(data), onProgress);
+    } catch (error) {
+      if (!/(?:^|\r?\n)(?:data|event):/.test(raw)) throw error;
+      consumeSseText(raw, acceptData);
+    }
+  }
+
+  return state.text.trim();
+}
+
 async function callOpenAI(text, settings, options) {
   const url = `${resolveBaseUrl(settings)}/chat/completions`;
   const res = await fetch(url, {
@@ -79,13 +196,17 @@ async function callOpenAI(text, settings, options) {
     signal: options.signal,
     headers: {
       "Content-Type": "application/json",
+      Accept: "text/event-stream",
       Authorization: `Bearer ${settings.apiKey}`,
     },
     body: JSON.stringify(buildOpenAIRequestBody(text, settings, options)),
   });
-  if (!res.ok) throw new Error(`OpenAI ${res.status}: ${await res.text()}`);
-  const data = await res.json();
-  return (data.choices?.[0]?.message?.content || "").trim();
+  return readProviderResponse(res, {
+    label: "OpenAI",
+    onProgress: options.onProgress,
+    textFromJson: (data) => data.choices?.[0]?.message?.content || "",
+    textFromEvent: (data) => data.choices?.[0]?.delta?.content || "",
+  });
 }
 
 export function buildAnthropicRequestBody(text, settings, options = {}) {
@@ -93,6 +214,7 @@ export function buildAnthropicRequestBody(text, settings, options = {}) {
     {
       model: resolveModel(settings),
       max_tokens: 8192,
+      stream: true,
       system: buildSystemPrompt(settings, options),
       messages: [{ role: "user", content: text }],
     },
@@ -108,6 +230,7 @@ async function callAnthropic(text, settings, options) {
     signal: options.signal,
     headers: {
       "Content-Type": "application/json",
+      Accept: "text/event-stream",
       "x-api-key": settings.apiKey,
       "anthropic-version": "2023-06-01",
       // Required for calling the Anthropic API directly from a browser (handoff §F).
@@ -115,12 +238,18 @@ async function callAnthropic(text, settings, options) {
     },
     body: JSON.stringify(buildAnthropicRequestBody(text, settings, options)),
   });
-  if (!res.ok) throw new Error(`Anthropic ${res.status}: ${await res.text()}`);
-  const data = await res.json();
-  return (data.content || [])
-    .map((b) => b.text || "")
-    .join("")
-    .trim();
+  return readProviderResponse(res, {
+    label: "Anthropic",
+    onProgress: options.onProgress,
+    textFromJson: (data) => (data.content || []).map((block) => block.text || "").join(""),
+    textFromEvent: (data) => {
+      if (data.type === "content_block_start") return data.content_block?.text || "";
+      if (data.type === "content_block_delta" && data.delta?.type === "text_delta") {
+        return data.delta.text || "";
+      }
+      return "";
+    },
+  });
 }
 
 export function buildGeminiRequestBody(text, settings, options = {}) {
@@ -137,21 +266,23 @@ export function buildGeminiRequestBody(text, settings, options = {}) {
 
 async function callGemini(text, settings, options) {
   const model = resolveModel(settings);
-  const url = `${resolveBaseUrl(settings)}/models/${model}:generateContent?key=${encodeURIComponent(
+  const url = `${resolveBaseUrl(settings)}/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(
     settings.apiKey
   )}`;
   const res = await fetch(url, {
     method: "POST",
     signal: options.signal,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(buildGeminiRequestBody(text, settings, options)),
   });
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
-  const data = await res.json();
-  return (data.candidates?.[0]?.content?.parts || [])
-    .map((p) => p.text || "")
-    .join("")
-    .trim();
+  const geminiText = (data) =>
+    (data.candidates?.[0]?.content?.parts || []).map((part) => part.text || "").join("");
+  return readProviderResponse(res, {
+    label: "Gemini",
+    onProgress: options.onProgress,
+    textFromJson: geminiText,
+    textFromEvent: geminiText,
+  });
 }
 
 export async function translateText(text, settings, options = {}) {

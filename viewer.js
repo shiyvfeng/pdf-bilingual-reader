@@ -16,9 +16,11 @@ import { orderTextItems } from "./reading-order.js";
 import { assessTranslationCompleteness } from "./translation-quality.js";
 import { accessTarget } from "./source-access.js";
 import {
+  REASONING_CAPABILITY_CACHE_KEY,
   getCachedReasoningCapability,
   normalizeReasoningEffort,
   provisionalReasoningCapability,
+  reasoningCapabilityKey,
   reasoningLevelLabel,
 } from "./reasoning.js";
 
@@ -36,6 +38,7 @@ const FIGURE_ANALYSIS_VERSION = 2;
 // Reading-order changes alter every translated page, including the text-only
 // mode, so they need a cache version independent of figure embedding.
 const READING_ORDER_VERSION = 1;
+const STREAM_RENDER_INTERVAL_MS = 80;
 
 const $ = (sel) => document.querySelector(sel);
 const pagesEl = $("#pages");
@@ -58,6 +61,7 @@ let pdfDoc;
 let fileUrl;
 let reasoningCapability;
 let reasoningLevels = ["off", "low"];
+let reasoningSyncId = 0;
 let pendingRetranslateIdx = null;
 let statusNoticeTimer = null;
 const pageState = []; // index -> { row, canvas, transEl, btn, canvasRendered, translating, done, controller }
@@ -114,6 +118,47 @@ function configureReasoningSlider(capability, selected) {
     ? `${capability.note} 已译页面需重新翻译后才会使用新的思考强度。`
     : "已译页面需重新翻译后才会使用新的思考强度。";
   updateReasoningSliderDisplay();
+}
+
+async function syncReasoningFromStorage(nextSettings = settings) {
+  if (!settings || !nextSettings) return;
+  const merged = { ...settings, ...nextSettings };
+  // A provider/endpoint/model change can invalidate much more than the slider
+  // (API key, cache identity, in-flight work). Keep that as a reload boundary;
+  // same-model effort changes are safe to apply live.
+  if (reasoningCapabilityKey(merged) !== reasoningCapabilityKey(settings)) return;
+
+  const syncId = ++reasoningSyncId;
+  let capability = null;
+  try {
+    capability = await getCachedReasoningCapability(merged);
+  } catch (error) {
+    console.warn("[pdf-bilingual] failed to sync reasoning capability", error);
+  }
+  if (syncId !== reasoningSyncId) return;
+  capability ||= provisionalReasoningCapability(merged);
+
+  const previous = selectedReasoningEffort();
+  const effort = normalizeReasoningEffort(merged.reasoningEffort, capability.levels);
+  settings.reasoningEffort = effort;
+  settings.reasoningProfile = capability.protocol;
+  configureReasoningSlider(capability, effort);
+  updateStatus();
+  if (previous !== effort) {
+    const busy = pageState.some((st) => st?.translating);
+    setTransientStatus(
+      `思考强度已同步为“${reasoningLevelLabel(effort)}”${busy ? "；当前任务完成后生效" : ""}`
+    );
+  }
+}
+
+function handleReasoningStorageChange(changes, areaName) {
+  if (areaName !== "local" || !settings) return;
+  if (!changes.settings && !changes[REASONING_CAPABILITY_CACHE_KEY]) return;
+  const nextSettings = changes.settings?.newValue
+    ? { ...settings, ...changes.settings.newValue }
+    : settings;
+  void syncReasoningFromStorage(nextSettings);
 }
 
 function setTransientStatus(message, duration = 4200) {
@@ -205,6 +250,7 @@ async function ensureHostAccess(url) {
 
 function setTransState(st, kind, text) {
   st.transEl.className = `trans-body ${kind}`;
+  st.transEl.removeAttribute("aria-busy");
   if (text != null) st.transEl.textContent = text;
 }
 
@@ -252,9 +298,13 @@ async function cacheDelete(page) {
 async function requestCompleteTranslation(
   markedText,
   requestSettings,
-  { strictCompleteness = false, signal } = {}
+  { strictCompleteness = false, signal, onProgress } = {}
 ) {
-  let md = await translateText(markedText, requestSettings, { strictCompleteness, signal });
+  let md = await translateText(markedText, requestSettings, {
+    strictCompleteness,
+    signal,
+    onProgress,
+  });
   let quality = assessTranslationCompleteness(markedText, md);
 
   // A normal request gets one stricter retry. If an invalid cached result was
@@ -262,9 +312,11 @@ async function requestCompleteTranslation(
   // paid API call during that recovery path.
   if (!quality.complete && !strictCompleteness) {
     console.warn("[pdf-bilingual] incomplete translation; retrying once", quality);
+    onProgress?.("", { reset: true, retry: true });
     md = await translateText(markedText, requestSettings, {
       strictCompleteness: true,
       signal,
+      onProgress,
     });
     quality = assessTranslationCompleteness(markedText, md);
   }
@@ -479,6 +531,7 @@ function injectFigures(html, regions) {
 // right column reserves the page's height instead of collapsing to a one-line hint.
 function showSkeleton(st) {
   st.transEl.className = "trans-body skeleton-wrap";
+  st.transEl.setAttribute("aria-busy", "true");
   st.transEl.innerHTML =
     '<div class="skeleton" aria-label="翻译中">' +
     '<div class="sk-line h-title w60"></div>' +
@@ -488,6 +541,61 @@ function showSkeleton(st) {
     '<div class="sk-block"></div>' +
     '<div class="sk-line w100"></div><div class="sk-line w94"></div><div class="sk-line w88"></div><div class="sk-line w60"></div>' +
     "</div>";
+}
+
+function hideIncompleteFigureMarker(md) {
+  const start = md.lastIndexOf("{{");
+  if (start === -1) return md;
+  const tail = md.slice(start);
+  if (tail.includes("}}")) return md;
+  const compact = tail.replace(/\s+/g, "").toUpperCase();
+  const body = compact.slice(2);
+  if ("FIGURE_".startsWith(body) || /^FIGURE_?\d*$/.test(body)) {
+    return md.slice(0, start);
+  }
+  return md;
+}
+
+function renderStreamingMarkdown(md) {
+  const safe = hideIncompleteFigureMarker(md).replace(
+    new RegExp(MARKER_RE.source, "g"),
+    "\n\n_图 / 表将在翻译完成后插入_\n\n"
+  );
+  return renderMarkdown(safe);
+}
+
+function createStreamingPreview(st) {
+  let latest = "";
+  let timer = null;
+
+  const render = () => {
+    timer = null;
+    if (!latest.trim()) return;
+    st.transEl.className = "trans-body streaming";
+    st.transEl.setAttribute("aria-busy", "true");
+    st.transEl.innerHTML = renderStreamingMarkdown(latest);
+  };
+  const cancel = () => {
+    if (timer != null) clearTimeout(timer);
+    timer = null;
+  };
+
+  return {
+    update(text, meta = {}) {
+      latest = text || "";
+      if (meta.reset) {
+        cancel();
+        showSkeleton(st);
+        return;
+      }
+      if (timer == null) timer = setTimeout(render, STREAM_RENDER_INTERVAL_MS);
+    },
+    flush() {
+      cancel();
+      render();
+    },
+    cancel,
+  };
 }
 
 async function renderCanvas(page, canvas) {
@@ -519,6 +627,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
     reasoningEffort: selectedReasoningEffort(),
     reasoningProfile: reasoningCapability?.protocol || settings.reasoningProfile,
   };
+  let streamingPreview = null;
   st.translating = true;
   st.controller = controller;
   st.btn.disabled = true;
@@ -547,6 +656,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
         const figs = regions.filter((r) => r.dataURL).map(figureHtml).join("");
         if (figs) {
           st.transEl.className = "trans-body";
+          st.transEl.removeAttribute("aria-busy");
           st.transEl.innerHTML = figs;
         } else {
           setTransState(st, "empty", "（本页为图像，裁剪失败）");
@@ -595,10 +705,13 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
           setTransState(st, "loading", "尚未翻译");
           return;
         }
+        streamingPreview = createStreamingPreview(st);
         md = await requestCompleteTranslation(markedText, requestSettings, {
           strictCompleteness,
           signal,
+          onProgress: streamingPreview.update,
         });
+        streamingPreview.flush();
       } finally {
         if (acquired) release();
       }
@@ -609,6 +722,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
     await ensureCrops(idx);
     throwIfAborted(signal);
     st.transEl.className = "trans-body";
+    st.transEl.removeAttribute("aria-busy");
     st.transEl.innerHTML = injectFigures(renderMarkdown(md), regions);
     st.done = true;
     st.btn.textContent = "重新翻译";
@@ -632,6 +746,7 @@ async function translatePage(idx, { force = false, auto = false } = {}) {
           : `翻译失败：${msg.slice(0, 400)}`
     );
   } finally {
+    streamingPreview?.cancel();
     st.translating = false;
     if (st.controller === controller) st.controller = null;
     st.btn.disabled = false;
@@ -838,6 +953,7 @@ async function init() {
       `思考强度已调为“${reasoningLevelLabel(effort)}”；已译页面需点“重新翻译”后生效`
     );
   });
+  chrome.storage.onChanged.addListener(handleReasoningStorageChange);
   stopButton.addEventListener("click", stopAllTranslations);
   retranslateDialog.addEventListener("click", (event) => {
     if (event.target === retranslateDialog) closeRetranslateDialog();
