@@ -2,6 +2,7 @@
   "name": "pdf-sui-shou-yi",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "description": "PDF随手译：浏览器内 PDF 双语对照阅读器 (Chrome MV3, BYO LLM key)",
   "scripts": {

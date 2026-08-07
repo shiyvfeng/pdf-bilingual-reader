@@ -15,8 +15,6 @@
 
 ## 产品预览
 
-<!-- 制作源文件保留在本地 readme-product-assets/；最终预览图位于 docs/images/product-preview/ 并纳入 Git。 -->
-
 ![无需下载或上传文件，一键接管 PDF 链接](docs/images/product-preview/v2-04-no-upload-takeover.png)
 
 ![沉浸式对照翻译并实时流式输出](docs/images/product-preview/v2-01-immersive-streaming.png)
@@ -133,3 +131,9 @@ cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs lib/pdf.worker.mjs
 cp -R node_modules/pdfjs-dist/standard_fonts/.      lib/standard_fonts/
 cp -R node_modules/pdfjs-dist/cmaps/.               lib/cmaps/
 ```
+
+## 许可证
+
+除 `lib/` 中保留各自上游许可声明的第三方组件外，本项目采用 [GNU General Public License v3.0 或更高版本](LICENSE) 开源。
+
+你可以使用、修改和分发本项目；如果分发本项目或基于本项目的衍生作品，必须继续按 GPL 提供对应源代码，并保留相同的开源许可。
