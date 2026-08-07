@@ -2,6 +2,9 @@ node_modules/
 .DS_Store
 *.log
 
+# Local-only README screenshots and product-introduction artwork
+/readme-product-assets/
+
 # Local-only: planning handoff doc and manual test samples (not part of the product)
 pdf-bilingual-reader-handoff.md
 test-v1/

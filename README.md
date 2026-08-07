@@ -13,6 +13,18 @@
 
 ---
 
+## 产品预览
+
+<!-- 制作源文件保留在本地 readme-product-assets/；最终预览图位于 docs/images/product-preview/ 并纳入 Git。 -->
+
+![无需下载或上传文件，一键接管 PDF 链接](docs/images/product-preview/v2-04-no-upload-takeover.png)
+
+![沉浸式对照翻译并实时流式输出](docs/images/product-preview/v2-01-immersive-streaming.png)
+
+![兼容主流 API 格式并支持自定义思考强度](docs/images/product-preview/v2-03-mainstream-api-reasoning.png)
+
+---
+
 ## 安装（加载未打包扩展）
 
 1. 打开 `chrome://extensions`
