@@ -16,7 +16,7 @@
 // overlay a translation in place. It must intercept the link and open its own
 // viewer. This is a hard browser constraint, not a choice.
 
-import { getSettings } from "./config.js";
+import { getSettings, saveSettings } from "./config.js";
 
 const RULE_ARXIV = 1;
 const RULE_ALL = 2;
@@ -31,6 +31,77 @@ const ARXIV_PDF_REGEX = "^https?://(?:[a-z0-9-]+\\.)?arxiv\\.org/pdf/.*";
 const ANY_PDF_REGEX = "^https?://[^?#]*\\.[pP][dD][fF](?:[?#].*)?$";
 
 const BROAD_ORIGINS = { origins: ["http://*/*", "https://*/*"] };
+const BALL_POSITION_KEY = "pdfBallPos";
+const BALL_MESSAGE_GET_STATE = "pdf-ball:get-state";
+const BALL_MESSAGE_SET_POSITION = "pdf-ball:set-position";
+const BALL_MESSAGE_DISABLE = "pdf-ball:disable";
+const BALL_MESSAGE_TYPES = new Set([
+  BALL_MESSAGE_GET_STATE,
+  BALL_MESSAGE_SET_POSITION,
+  BALL_MESSAGE_DISABLE,
+]);
+
+// API keys live in settings, so do not expose chrome.storage.local directly to
+// content scripts. The floating ball gets and updates only its two allowlisted
+// fields through the narrow message handler below.
+async function restrictLocalStorageAccess() {
+  if (typeof chrome.storage.local.setAccessLevel !== "function") return;
+  try {
+    await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+  } catch (error) {
+    console.error("[pdf-bilingual] failed to restrict local storage access:", error);
+  }
+}
+
+async function handleBallMessage(message) {
+  switch (message.type) {
+    case BALL_MESSAGE_GET_STATE: {
+      const [settings, stored] = await Promise.all([
+        getSettings(),
+        chrome.storage.local.get(BALL_POSITION_KEY),
+      ]);
+      return {
+        ok: true,
+        pdfBall: settings.pdfBall !== false,
+        posRatio:
+          typeof stored[BALL_POSITION_KEY] === "number" ? stored[BALL_POSITION_KEY] : 0.5,
+      };
+    }
+    case BALL_MESSAGE_SET_POSITION: {
+      if (!Number.isFinite(message.posRatio)) throw new Error("INVALID_POSITION");
+      const posRatio = Math.max(0, Math.min(1, message.posRatio));
+      await chrome.storage.local.set({ [BALL_POSITION_KEY]: posRatio });
+      return { ok: true };
+    }
+    case BALL_MESSAGE_DISABLE: {
+      const settings = await getSettings();
+      await saveSettings({ ...settings, pdfBall: false });
+      return { ok: true };
+    }
+    default:
+      return { ok: false, error: "UNKNOWN_MESSAGE" };
+  }
+}
+
+void restrictLocalStorageAccess();
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (
+    sender.id !== chrome.runtime.id ||
+    !message ||
+    typeof message !== "object" ||
+    !BALL_MESSAGE_TYPES.has(message.type)
+  ) {
+    return false;
+  }
+  void handleBallMessage(message)
+    .then(sendResponse)
+    .catch((error) => {
+      console.error("[pdf-bilingual] floating ball message failed:", error);
+      sendResponse({ ok: false, error: "BALL_STATE_UNAVAILABLE" });
+    });
+  return true;
+});
 
 function redirectRule(id, regexFilter) {
   const viewer = chrome.runtime.getURL("viewer.html");

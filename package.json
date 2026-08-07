@@ -7,7 +7,10 @@
   "description": "PDF随手译：浏览器内 PDF 双语对照阅读器 (Chrome MV3, BYO LLM key)",
   "scripts": {
     "icons": "node scripts/generate-icons.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "package:chrome": "node scripts/package-chrome.mjs",
+    "store:assets": "node scripts/prepare-store-assets.mjs",
+    "release:chrome": "npm test && npm run package:chrome && npm run store:assets"
   },
   "dependencies": {
     "pdfjs-dist": "^4.10.38"

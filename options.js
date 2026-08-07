@@ -199,6 +199,25 @@ el("toggleKey").addEventListener("click", () => {
   input.focus();
 });
 
+el("clearKey").addEventListener("click", async () => {
+  const button = el("clearKey");
+  const keepDirty = hasUnsavedChanges;
+  setBusy(button, true, "清除中…");
+  try {
+    const saved = await getSettings();
+    await saveSettings({ ...saved, apiKey: "" });
+    el("apiKey").value = "";
+    setStatus(
+      keepDirty ? "已清除本机保存的 API Key；另有设置尚未保存" : "已清除本机保存的 API Key",
+      keepDirty ? "dirty" : "ok"
+    );
+  } catch (error) {
+    setStatus(`清除 API Key 失败：${String(error?.message || error)}`, "err");
+  } finally {
+    setBusy(button, false, "");
+  }
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = el("save");
@@ -240,7 +259,7 @@ form.addEventListener("submit", async (event) => {
       const normalized = settings.reasoningEffort !== previousEffort;
       setStatus(
         `设置已保存；可用思考档位：${levels}${
-          normalized ? `；已选择最低可用非关闭档“${reasoningLevelLabel(settings.reasoningEffort)}”` : ""
+          normalized ? `；已调整为可用档位“${reasoningLevelLabel(settings.reasoningEffort)}”` : ""
         }`,
         "ok"
       );

@@ -1,6 +1,7 @@
 node_modules/
 .DS_Store
 *.log
+/release/
 
 # Local-only README screenshots and product-introduction artwork
 /readme-product-assets/

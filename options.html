@@ -18,7 +18,12 @@
         </div>
         <p class="page-intro">连接你的翻译服务，并按自己的阅读习惯调整 PDF 打开方式。</p>
         <p class="privacy-note">
-          API Key 仅保存在本机。翻译请求由浏览器直接发往你填写的接口，不经过第三方服务器。
+          API Key 仅保存在本机。开始翻译时，API Key、模型参数和当前 PDF 页提取的文字会由浏览器直接发送给你选择的接口服务商；本扩展开发者不接收这些数据。
+          <a
+            href="https://github.com/shiyvfeng/pdf-bilingual-reader/blob/main/PRIVACY.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >查看隐私政策</a>
         </p>
       </header>
 
@@ -81,6 +86,7 @@
 
           <div class="inline-actions">
             <button type="button" id="test" class="button secondary">测试连接</button>
+            <button type="button" id="clearKey" class="button quiet">清除已保存密钥</button>
             <span>使用当前填写的内容发送一条短测试请求，无需先保存。</span>
           </div>
         </section>
@@ -108,8 +114,8 @@
             <label class="field" for="reasoningEffort">
               <span class="field-label">思考强度</span>
               <select id="reasoningEffort">
-                <option value="off">关闭</option>
-                <option value="low" selected>低</option>
+                <option value="off" selected>关闭</option>
+                <option value="low">低</option>
               </select>
               <span class="field-help" id="reasoningHelp">
                 首次保存或测试连接时会自动识别该模型支持的档位。

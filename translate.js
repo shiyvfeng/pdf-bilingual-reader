@@ -266,13 +266,15 @@ export function buildGeminiRequestBody(text, settings, options = {}) {
 
 async function callGemini(text, settings, options) {
   const model = resolveModel(settings);
-  const url = `${resolveBaseUrl(settings)}/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(
-    settings.apiKey
-  )}`;
+  const url = `${resolveBaseUrl(settings)}/models/${model}:streamGenerateContent?alt=sse`;
   const res = await fetch(url, {
     method: "POST",
     signal: options.signal,
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      "x-goog-api-key": settings.apiKey,
+    },
     body: JSON.stringify(buildGeminiRequestBody(text, settings, options)),
   });
   const geminiText = (data) =>

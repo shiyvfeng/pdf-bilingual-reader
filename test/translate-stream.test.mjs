@@ -132,7 +132,9 @@ test("Gemini streamGenerateContent appends SSE candidate text", async () => {
 
   assert.equal(result, "晚安");
   assert.deepEqual(progress, ["晚", "晚安"]);
-  assert.match(request.url, /:streamGenerateContent\?alt=sse&key=test-key$/);
+  assert.match(request.url, /:streamGenerateContent\?alt=sse$/);
+  assert.doesNotMatch(request.url, /key=/);
+  assert.equal(request.init.headers["x-goog-api-key"], "test-key");
   assert.deepEqual(JSON.parse(request.init.body).generationConfig.thinkingConfig, {
     thinkingBudget: 0,
   });

@@ -7,10 +7,10 @@ export const DEFAULTS = {
   apiKey: "",
   baseUrl: "", // optional override; falls back to per-provider default
   model: "", // user-supplied model ID; the extension intentionally has no default model
-  // Translation is latency-sensitive, so use the lowest commonly supported
-  // thinking level by default. Model discovery may normalize this to that
-  // model's lowest non-disabled level (DeepSeek V4, for example, starts at high).
-  reasoningEffort: "low",
+  // Keep first-run translation fast and inexpensive by disabling model
+  // thinking by default. If a model cannot disable thinking, capability
+  // discovery normalizes this to that model's lowest available level.
+  reasoningEffort: "off",
   reasoningProfile: "openai",
   targetLang: "中文",
   sourceLang: "auto",

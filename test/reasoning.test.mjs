@@ -24,10 +24,10 @@ const deepseek = {
   sourceLang: "auto",
 };
 
-test("reasoning defaults to low but never falls back to disabled when low is unsupported", () => {
-  assert.equal(DEFAULTS.reasoningEffort, "low");
-  assert.equal(normalizeReasoningEffort("low", ["off", "high", "max"]), "high");
-  assert.equal(normalizeReasoningEffort("low", ["off", "medium", "high"]), "medium");
+test("reasoning defaults to off and uses the lowest level only when off is unsupported", () => {
+  assert.equal(DEFAULTS.reasoningEffort, "off");
+  assert.equal(normalizeReasoningEffort("off", ["off", "high", "max"]), "off");
+  assert.equal(normalizeReasoningEffort("off", ["medium", "high"]), "medium");
 });
 
 test("DeepSeek V4 exposes only its real off, high, and max levels", () => {
@@ -37,7 +37,12 @@ test("DeepSeek V4 exposes only its real off, high, and max levels", () => {
   assert.match(capability.note, /不支持低\/中档/);
 });
 
-test("DeepSeek request bodies keep thinking on by default and retain an explicit off level", () => {
+test("DeepSeek request bodies default to off and retain explicit thinking levels", () => {
+  const defaults = buildOpenAIRequestBody("Hello", deepseek);
+  assert.deepEqual(defaults.thinking, { type: "disabled" });
+  assert.equal(Object.hasOwn(defaults, "reasoning_effort"), false);
+  assert.equal(defaults.temperature, 0.2);
+
   const low = buildOpenAIRequestBody("Hello", { ...deepseek, reasoningEffort: "low" });
   assert.deepEqual(low.thinking, { type: "enabled" });
   assert.equal(low.reasoning_effort, "high");
@@ -110,6 +115,29 @@ test("known DeepSeek capability performs one model lookup without paid effort pr
   assert.equal(calls[0].init.method, undefined);
   assert.deepEqual(capability.levels, ["off", "high", "max"]);
   assert.equal(capability.detectedBy, "model-catalog");
+});
+
+test("Gemini model discovery keeps the API key out of the URL", async () => {
+  const calls = [];
+  const settings = {
+    provider: "gemini",
+    apiKey: "test-key",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-2.5-flash",
+  };
+  await discoverReasoningCapability(settings, {
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ name: "models/gemini-2.5-flash" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(calls[0].url, /key=/);
+  assert.equal(calls[0].init.headers["x-goog-api-key"], "test-key");
 });
 
 test("unknown OpenAI-compatible models are probed once and keep only accepted levels", async () => {

@@ -8,7 +8,7 @@
 // handoff MVP bullet "选页范围"). Translations are cached in chrome.storage.
 
 import * as pdfjsLib from "./lib/pdf.mjs";
-import { getSettings, saveSettings, resolveModel } from "./config.js";
+import { DEFAULTS, getSettings, saveSettings, resolveModel } from "./config.js";
 import { translateText } from "./translate.js";
 import { renderMarkdown } from "./markdown.js";
 import { detectRegions, buildMarkedText, MARKER_RE } from "./figures.js";
@@ -95,7 +95,11 @@ function finishPdfLoading() {
 }
 
 function selectedReasoningEffort() {
-  return reasoningLevels[Number(reasoningSlider.value)] || settings?.reasoningEffort || "low";
+  return (
+    reasoningLevels[Number(reasoningSlider.value)] ||
+    settings?.reasoningEffort ||
+    DEFAULTS.reasoningEffort
+  );
 }
 
 function updateReasoningSliderDisplay() {

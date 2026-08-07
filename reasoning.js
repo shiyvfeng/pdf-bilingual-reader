@@ -4,9 +4,9 @@
 // performs one catalog lookup and, when the model is unknown, a small set of
 // compatibility probes. Results are cached per provider/base URL/model.
 
-import { resolveBaseUrl, resolveModel } from "./config.js";
+import { DEFAULTS, resolveBaseUrl, resolveModel } from "./config.js";
 
-export const DEFAULT_REASONING_EFFORT = "low";
+export const DEFAULT_REASONING_EFFORT = DEFAULTS.reasoningEffort;
 export const REASONING_CAPABILITY_CACHE_KEY = "reasoning-capabilities-v1";
 
 export const REASONING_LEVELS = [
@@ -166,10 +166,11 @@ async function fetchModelMetadata(settings, fetchImpl) {
 
   if (provider === "gemini") {
     const cleanModel = model.replace(/^models\//, "");
-    url = `${resolveBaseUrl(settings)}/models/${encodeURIComponent(cleanModel)}?key=${encodeURIComponent(
-      settings.apiKey
-    )}`;
-    headers = { "Content-Type": "application/json" };
+    url = `${resolveBaseUrl(settings)}/models/${encodeURIComponent(cleanModel)}`;
+    headers = {
+      "Content-Type": "application/json",
+      "x-goog-api-key": settings.apiKey,
+    };
   } else if (provider === "anthropic") {
     url = `${resolveBaseUrl(settings)}/models`;
     headers = {
@@ -240,10 +241,11 @@ function buildProbeRequest(settings, effort) {
       effort
     );
     return {
-      url: `${resolveBaseUrl(settings)}/models/${model}:generateContent?key=${encodeURIComponent(
-        settings.apiKey
-      )}`,
-      headers: { "Content-Type": "application/json" },
+      url: `${resolveBaseUrl(settings)}/models/${model}:generateContent`,
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": settings.apiKey,
+      },
       body,
     };
   }

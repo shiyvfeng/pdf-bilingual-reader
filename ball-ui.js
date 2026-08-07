@@ -16,7 +16,9 @@
 
   const BALL_ID = "__pdf_bilingual_ball__";
   const MENU_ID = BALL_ID + "__menu__";
-  const POS_KEY = "pdfBallPos"; // vertical position as a 0..1 ratio of viewport height
+  const MESSAGE_GET_STATE = "pdf-ball:get-state";
+  const MESSAGE_SET_POSITION = "pdf-ball:set-position";
+  const MESSAGE_DISABLE = "pdf-ball:disable";
   const SIZE = 44;
   const RADIUS = SIZE / 2;
   const BORDER = "1px solid rgba(39, 49, 61, .14)";
@@ -30,20 +32,31 @@
   const INTERACTIVE_OPACITY = "0.96";
   const LONG_PRESS_MS = 200;
 
+  async function sendBallMessage(type, payload = {}) {
+    const response = await chrome.runtime.sendMessage({ type, ...payload });
+    if (!response?.ok) throw new Error(response?.error || "BALL_STATE_UNAVAILABLE");
+    return response;
+  }
+
   async function mount(opts) {
     if (window.top !== window) return; // top frame only
     if (document.getElementById(BALL_ID)) return; // already mounted
 
-    const store = await chrome.storage.local.get(["settings", POS_KEY]);
-    const settings = store.settings || {};
-    if (settings.pdfBall === false) return; // permanently disabled
+    let state;
+    try {
+      state = await sendBallMessage(MESSAGE_GET_STATE);
+    } catch (error) {
+      console.warn("[pdf-bilingual] floating ball state unavailable:", error);
+      return;
+    }
+    if (state.pdfBall === false) return; // permanently disabled
     try {
       if (sessionStorage.getItem(BALL_ID) === "hidden") return; // "本次关闭" for this tab
     } catch {
       /* sessionStorage may be unavailable; ignore */
     }
 
-    let posRatio = typeof store[POS_KEY] === "number" ? store[POS_KEY] : 0.5;
+    let posRatio = typeof state.posRatio === "number" ? state.posRatio : 0.5;
 
     const ball = document.createElement("div");
     ball.id = BALL_ID;
@@ -220,7 +233,9 @@
         if (hovering || focused) slideOut();
         else dock();
         dragging = false;
-        chrome.storage.local.set({ [POS_KEY]: posRatio });
+        void sendBallMessage(MESSAGE_SET_POSITION, { posRatio }).catch((error) => {
+          console.warn("[pdf-bilingual] failed to save floating ball position:", error);
+        });
       } else {
         if (hovering || focused) slideOut();
         else dock();
@@ -285,10 +300,12 @@
         removeBall();
       });
       addItem("永久关闭悬浮球", async () => {
-        const cur = (await chrome.storage.local.get("settings")).settings || {};
-        cur.pdfBall = false;
-        await chrome.storage.local.set({ settings: cur });
-        removeBall();
+        try {
+          await sendBallMessage(MESSAGE_DISABLE);
+          removeBall();
+        } catch (error) {
+          console.warn("[pdf-bilingual] failed to disable floating ball:", error);
+        }
       });
       document.body.appendChild(menu);
       const onAway = (ev) => {

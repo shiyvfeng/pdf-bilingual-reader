@@ -46,8 +46,9 @@ test("viewer exposes model-aware reasoning, abort, and destructive retranslation
   ]);
 
   assert.match(html, /id="reasoning-slider"/);
+  assert.match(html, /id="reasoning-slider"[\s\S]*?value="0"/);
   assert.match(html, /思考强度/);
-  assert.match(html, /当前：低/);
+  assert.match(html, /当前：关闭/);
   assert.match(html, /id="btn-stop"[^>]*disabled/);
   assert.match(html, /重新翻译会清空当前页面已翻译的内容，请确认。/);
   assert.match(html, /下载已完成译文/);
