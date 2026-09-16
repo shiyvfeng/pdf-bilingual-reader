@@ -1,12 +1,14 @@
 # PDF随手译 Chrome Web Store 上架资料
 
-本文件对应扩展版本 `0.1.0`。如果该版本号已经上传过 Chrome Web Store，必须先把 `manifest.json` 的版本提高后重新打包。
+本文件对应扩展版本 `0.1.1`。如果该版本号已经上传过 Chrome Web Store，必须先把 `manifest.json` 的版本提高后重新打包。
+
+2026-09-12 已提交 Chrome Web Store 审核，后台确认状态为 `Pending review`。扩展 ID：`obdeikimoajobgihbbaepebpcfgpbkdg`。已选择审核通过后自动发布，免费、公开、所有地区。提交记录见 `chrome-web-store-submission-2026-09-12.md`。
 
 ## 商店基本信息
 
 - 名称：`PDF随手译`
 - 默认语言：`中文（简体）`
-- 类别：`效率工具 / Productivity`
+- 类别：`Productivity > Tools`
 - 主页：<https://github.com/shiyvfeng/pdf-bilingual-reader>
 - 支持：<https://github.com/shiyvfeng/pdf-bilingual-reader/issues>
 - 隐私政策：<https://github.com/shiyvfeng/pdf-bilingual-reader/blob/main/PRIVACY.md>

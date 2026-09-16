@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PDF随手译",
-  "version": "0.1.0",
-  "description": "PDF随手译：打开 arXiv / 在线 PDF 链接，直接在浏览器内左右对照阅读原文与 LLM 译文。自带 API key，不经过任何第三方服务器。",
+  "version": "0.1.1",
+  "description": "在浏览器内左右对照阅读 PDF 原文与 AI 译文。支持在线和本地 PDF，自备 API Key，直连你选择的模型服务。",
   "permissions": [
     "declarativeNetRequest",
     "scripting",

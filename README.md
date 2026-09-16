@@ -1,5 +1,7 @@
 # PDF随手译
 
+**[从 Chrome 应用商店安装](https://chromewebstore.google.com/detail/obdeikimoajobgihbbaepebpcfgpbkdg?utm_source=item-share-cb)**
+
 打开一个在线 PDF 链接（首要场景：arXiv 论文），直接在浏览器内得到**左原文 / 右译文**的双语对照阅读视图——免去"下载到本地 → 上传到另一个工具"这一步。
 
 - Chrome 扩展（Manifest V3），自带 viewer 页面
@@ -23,7 +25,15 @@
 
 ---
 
-## 安装（加载未打包扩展）
+## 安装
+
+### 从 Chrome 应用商店安装（推荐）
+
+1. 打开 [PDF随手译商店页面](https://chromewebstore.google.com/detail/obdeikimoajobgihbbaepebpcfgpbkdg?utm_source=item-share-cb)，点击 **添加至 Chrome**。
+2. 安装后，建议把扩展固定到工具栏。
+3. 打开扩展设置，按下方说明配置自己的 API Key 和模型。
+
+### 从源码加载（开发者）
 
 1. 打开 `chrome://extensions`
 2. 右上角打开 **开发者模式 / Developer mode**
